@@ -809,3 +809,166 @@ With MariaDB running:
    fail.
 5. In MariaDB, `SELECT Id, Name, IsDeleted FROM NetworkTestDefinitions WHERE Id LIKE '00000003-%';`
    shows three rows, one with `IsDeleted = 1`.
+
+---
+
+## Push 7: scheduler hook
+
+**Commit**: `feat(003): call a scheduler hook when a test's schedule changes`
+
+### What was built
+
+| File | Change |
+|------|--------|
+| `src/HNW.Api/Services/INetworkTestSchedulerService.cs` | New interface: `ScheduleAsync`, `RescheduleAsync`, `UnscheduleAsync`. |
+| `src/HNW.Api/Services/NoOpNetworkTestSchedulerService.cs` | New. Does nothing except log each call. |
+| `src/HNW.Api/Services/NetworkTestService.cs` | Calls the hook after create, update, delete and toggle. |
+| `src/HNW.Api/Program.cs` | Registers the no-op implementation. |
+| `tests/HNW.Api.Tests/NetworkTestServiceSchedulerTests.cs` | New tests with a recording fake scheduler. |
+
+Which change makes which call:
+
+| Change | Call to the hook |
+|--------|------------------|
+| Create | `ScheduleAsync(id, cron)` |
+| Update, cron changed, test enabled | `RescheduleAsync(id, cron)` |
+| Update, test goes from disabled to enabled | `RescheduleAsync(id, cron)` |
+| Update, test goes from enabled to disabled | `UnscheduleAsync(id)` |
+| Update, only name, destination, port or type changed | none |
+| Update, test was disabled and stays disabled | none |
+| Toggle to enabled | `ScheduleAsync(id, cron)` |
+| Toggle to disabled | `UnscheduleAsync(id)` |
+| Delete | `UnscheduleAsync(id)` |
+
+No test runs yet. Until feature 004, each call only writes a log line such as
+`Scheduler hook (no-op until feature 004): schedule test ... with cron '*/15 * * * *'.`
+
+### Why it was built this way
+
+FR-003-04, 05 and 06 each have two halves: change the stored definition, and
+change the running job. Feature 003 owns the first half and feature 004 owns
+the second. The hook is the seam between them. Feature 003 can be finished
+and tested now, and feature 004 only has to supply a second implementation of
+one interface.
+
+### Decisions
+
+#### D42. An interface with a do-nothing implementation, replaced in feature 004
+
+- Pros: `NetworkTestService` does not know Quartz exists. Its scheduling
+  behaviour is unit tested today with a fake. Feature 004 changes one line in
+  `Program.cs` to swap the implementation.
+- Cons: an interface with one real implementation is extra indirection. The
+  no-op makes it look as if scheduling works when nothing runs.
+- Rejected, call Quartz directly from `NetworkTestService`: ties feature 003
+  to feature 004 and makes the service hard to test.
+- Rejected, add the calls later, during feature 004: FR-003-04 to 06 would
+  stay unfinished, and 004 would have to edit 003's service.
+
+#### D43. The hook receives an id and a cron expression, not the entity
+
+- Pros: the scheduler cannot keep or change an EF Core entity that belongs to
+  a request's `DbContext`. The interface is easy to fake.
+- Cons: if a scheduler ever needs another field, the interface must change.
+- Rejected, pass `NetworkTestDefinition`: a long-lived scheduler holding a
+  tracked entity is a classic source of stale data bugs.
+
+#### D44. An update calls the hook only when the cron or the enabled state changed
+
+This follows FR-003-04 ("reschedules cron job if schedule changed").
+
+- Pros: no needless scheduler work. It relies on a rule that feature 004 must
+  keep: the job stores only the test id and loads everything else when it
+  runs, so a new destination or port needs no reschedule.
+- Cons: if the scheduler has lost a job, editing the name of the test will
+  not bring it back.
+- Rejected, reschedule on every update: self-healing, but it does work the
+  spec does not ask for and hides a lost job instead of exposing it.
+
+#### D45. The hook is called after the database save, and its failure does not fail the request
+
+The database is the source of truth. If the hook throws, the change is
+already saved, the error is logged, and the API still returns success.
+
+- Pros: a scheduler problem cannot block configuration. A client never gets a
+  500 for a change that was in fact saved, so it will not retry and create a
+  duplicate.
+- Cons: the API can report success while the running schedule is out of date.
+  The only signal is an error line in the log.
+- Rejected, return 500 when the hook fails: the client would believe the save
+  failed.
+- Rejected, roll the save back when the hook fails: Quartz and MariaDB do not
+  share a transaction, so a rollback can itself fail and leave the two out of
+  step.
+- Binding on feature 004: the scheduler must load every enabled test at
+  startup, which repairs any drift left by a failed hook call.
+
+#### D46. Binding on feature 004: a job checks its test before it runs
+
+A failed `UnscheduleAsync` (D45) can leave a job behind for a test that has
+been disabled or deleted.
+
+- Rule: every job must load its test when it fires, and do nothing unless
+  the test still exists and is enabled. A soft-deleted test is filtered out
+  by the global query filter, so "not found" covers it.
+- Pros: a stale job is harmless. A test that a user disabled never runs
+  again, whatever state the scheduler is in.
+- Cons: one extra read per run. The job needs that read anyway to get the
+  destination and port (D44).
+- This rule is also written as a comment on the interface, so whoever
+  implements it sees it.
+
+#### D47. The hook is called with `CancellationToken.None`, and a cancellation is logged like any failure
+
+- Pros: once the change is saved, a client that disconnects cannot cancel the
+  scheduler step and leave the two out of step. Because no request token
+  reaches the scheduler, an `OperationCanceledException` raised there can
+  only come from inside the scheduler, so it is a scheduler failure. It is
+  caught and logged with the rest. This was a review finding: the first
+  version excluded `OperationCanceledException` from the catch, which would
+  have turned a scheduler-side cancellation into a 500 after a successful
+  save. Two tests now cover a thrown cancellation and a cancelled task.
+- Cons: a slow scheduler call cannot be abandoned by the caller. Feature 004
+  should keep these calls fast.
+- Rejected, pass the request's token: a disconnect between the save and the
+  scheduler call would leave a saved change unscheduled.
+
+#### D48. Delete always calls `UnscheduleAsync`, even for a disabled test
+
+- Pros: after a delete there is definitely no job. The call is safe when no
+  job exists.
+- Cons: one call that is usually unnecessary.
+
+#### D49. `ScheduleAsync` and `RescheduleAsync` are both "create or replace"
+
+The interface keeps the three names from the feature 004 plan. Both
+scheduling methods must be safe to call whether or not a job exists.
+
+- Pros: a caller never needs to know the scheduler's current state, which it
+  cannot know after a failed call (D45).
+- Cons: two methods that do nearly the same thing. They are kept apart
+  because the spec names them and the log is clearer with both.
+
+#### D50. The no-op scheduler is a singleton and logs at Information level
+
+- Pros: the real scheduler in feature 004 will also be a singleton, so the
+  lifetime does not change at the swap. The log line makes the hook visible
+  during manual testing.
+- Cons: one log line per change is noise once the real scheduler exists. The
+  no-op class should be deleted in feature 004.
+
+### How to check it
+
+```powershell
+dotnet build HNW.sln
+dotnet test HNW.sln
+```
+
+With the API running, watch its console and use the tests page:
+
+1. Add a test. The log shows `schedule test ...`.
+2. Edit it and change only the name. No scheduler line is logged.
+3. Edit it and change the schedule. The log shows `reschedule test ...`.
+4. Click Disable. The log shows `unschedule test ...`.
+5. Click Enable. The log shows `schedule test ...`.
+6. Delete it. The log shows `unschedule test ...`.

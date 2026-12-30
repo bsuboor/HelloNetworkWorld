@@ -77,7 +77,9 @@ builder.Services.AddProblemDetails();
 builder.Services.AddScoped<INetworkTestService, NetworkTestService>();
 builder.Services.AddScoped<IReferenceLinkService, ReferenceLinkService>();
 builder.Services.AddScoped<NetworkTestSeeder>();
-// Scheduler and probe services registered in feature 004
+// Scheduler hook: a do-nothing implementation until feature 004 replaces it with Quartz.NET
+builder.Services.AddSingleton<INetworkTestSchedulerService, NoOpNetworkTestSchedulerService>();
+// Probe services registered in feature 004
 
 // ── HTTP Pipeline ─────────────────────────────────────────────────────────────
 var app = builder.Build();

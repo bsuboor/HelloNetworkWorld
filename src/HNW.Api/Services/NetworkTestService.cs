@@ -10,7 +10,8 @@
  * AI-assisted: service implementation; reviewed and directed by Ryan Loiselle.
  *
  * Modified December 2026 by Bilal Suboor with Claude (feature 003):
- * soft delete, request validation, default port resolution, paged list.
+ * soft delete, request validation, default port resolution, paged list,
+ * scheduler hook calls.
  */
 
 using HNW.Api.DTOs;
@@ -21,7 +22,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HNW.Api.Services;
 
-public class NetworkTestService(ApplicationDbContext db) : INetworkTestService
+public class NetworkTestService(
+    ApplicationDbContext db,
+    INetworkTestSchedulerService scheduler,
+    ILogger<NetworkTestService> logger) : INetworkTestService
 {
     // ── CONSTANTS ────────────────────────────────────────────────────────────
 
@@ -92,6 +96,11 @@ public class NetworkTestService(ApplicationDbContext db) : INetworkTestService
 
         db.NetworkTestDefinitions.Add(def);
         await db.SaveChangesAsync(ct);
+
+        // a new test is always enabled, so it always gets a job
+        await NotifySchedulerAsync(def.Id, "schedule",
+            () => scheduler.ScheduleAsync(def.Id, def.CronExpression, CancellationToken.None));
+
         return ToDto(def, null);
     }
 
@@ -102,6 +111,10 @@ public class NetworkTestService(ApplicationDbContext db) : INetworkTestService
         var def = await FindOrThrowAsync(id, ct);
         EnsureValid(request.Name, request.Destination, request.Port, request.ServiceType, request.CronExpression);
 
+        // remember the values the scheduler cares about, to see what changed
+        var wasEnabled   = def.IsEnabled;
+        var previousCron = def.CronExpression;
+
         def.Name           = request.Name.Trim();
         def.Destination    = request.Destination.Trim();
         def.Port           = NetworkTestValidator.ResolvePort(request.ServiceType, request.Port);
@@ -111,6 +124,22 @@ public class NetworkTestService(ApplicationDbContext db) : INetworkTestService
         def.UpdatedAt      = DateTimeOffset.UtcNow;
 
         await db.SaveChangesAsync(ct);
+
+        // Tell the scheduler only when the change affects the job (FR-003-04).
+        // The job looks up name, destination and port when it runs, so a change
+        // to those fields needs no scheduler call.
+        if (!def.IsEnabled)
+        {
+            if (wasEnabled)
+                await NotifySchedulerAsync(def.Id, "unschedule",
+                    () => scheduler.UnscheduleAsync(def.Id, CancellationToken.None));
+        }
+        else if (!wasEnabled || def.CronExpression != previousCron)
+        {
+            await NotifySchedulerAsync(def.Id, "reschedule",
+                () => scheduler.RescheduleAsync(def.Id, def.CronExpression, CancellationToken.None));
+        }
+
         return ToDto(def, await GetLatestResultAsync(id, ct));
     }
 
@@ -127,6 +156,10 @@ public class NetworkTestService(ApplicationDbContext db) : INetworkTestService
         def.IsEnabled = false;
         def.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
+
+        // always remove the job, even if the test was already disabled (FR-003-05)
+        await NotifySchedulerAsync(def.Id, "unschedule",
+            () => scheduler.UnscheduleAsync(def.Id, CancellationToken.None));
     }
 
     // toggles IsEnabled and returns updated DTO; throws NotFoundException
@@ -137,6 +170,15 @@ public class NetworkTestService(ApplicationDbContext db) : INetworkTestService
         def.IsEnabled = !def.IsEnabled;
         def.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
+
+        // enabling adds the job, disabling removes it (FR-003-06)
+        if (def.IsEnabled)
+            await NotifySchedulerAsync(def.Id, "schedule",
+                () => scheduler.ScheduleAsync(def.Id, def.CronExpression, CancellationToken.None));
+        else
+            await NotifySchedulerAsync(def.Id, "unschedule",
+                () => scheduler.UnscheduleAsync(def.Id, CancellationToken.None));
+
         return ToDto(def, await GetLatestResultAsync(id, ct));
     }
 
@@ -155,6 +197,32 @@ public class NetworkTestService(ApplicationDbContext db) : INetworkTestService
             .Where(r => r.NetworkTestDefinitionId == id)
             .OrderByDescending(r => r.ExecutedAt)
             .FirstOrDefaultAsync(ct);
+
+    // ── SCHEDULER HOOK ───────────────────────────────────────────────────────
+
+    // Calls the scheduler after a change has been saved. The database is the
+    // source of truth: if the scheduler fails, the saved change stands, the
+    // failure is logged, and the request still succeeds. The scheduler picks
+    // the change up the next time it loads every test (at startup, feature 004).
+    // Callers pass CancellationToken.None to the scheduler on purpose: once the
+    // change is saved, a client that disconnects must not cancel this step.
+    // Because no request token reaches the scheduler, an OperationCanceledException
+    // thrown here can only come from inside the scheduler. It is a scheduler
+    // failure like any other, so it is caught and logged, not rethrown.
+    private async Task NotifySchedulerAsync(Guid definitionId, string action, Func<Task> call)
+    {
+        try
+        {
+            await call();
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex,
+                "Scheduler could not {Action} network test {DefinitionId}. The change is saved " +
+                "and will be applied the next time the scheduler loads all tests.",
+                action, definitionId);
+        }
+    }
 
     // ── VALIDATION HELPERS ───────────────────────────────────────────────────
 
