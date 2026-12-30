@@ -38,6 +38,12 @@ public class NetworkTestDefinition
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 
+    // ── SOFT DELETE (feature 003) ────────────────────────────────────────────
+    // A deleted definition keeps its row and its result history. A global query
+    // filter in ApplicationDbContext hides it from every normal query.
+    public bool            IsDeleted { get; set; } = false;
+    public DateTimeOffset? DeletedAt { get; set; }            // null while the definition is live
+
     // ── NAVIGATION ───────────────────────────────────────────────────────────
     public ICollection<NetworkTestResult>      Results      { get; set; } = new List<NetworkTestResult>();
     public ICollection<NetworkTestStateChange> StateChanges { get; set; } = new List<NetworkTestStateChange>();

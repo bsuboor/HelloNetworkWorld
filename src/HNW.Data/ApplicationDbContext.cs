@@ -41,6 +41,10 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
              .HasForeignKey(r => r.NetworkTestDefinitionId).OnDelete(DeleteBehavior.Cascade);
             e.HasMany(x => x.StateChanges).WithOne(s => s.NetworkTestDefinition)
              .HasForeignKey(s => s.NetworkTestDefinitionId).OnDelete(DeleteBehavior.Cascade);
+
+            // Soft delete (feature 003): hide deleted definitions from every query.
+            // Use IgnoreQueryFilters() in the rare case a query must see them.
+            e.HasQueryFilter(x => !x.IsDeleted);
         });
 
         // NetworkTestResult — index on ExecutedAt and FK for trendline performance
@@ -50,6 +54,9 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.HasIndex(x => x.ExecutedAt);
             e.HasIndex(x => x.NetworkTestDefinitionId);
             e.Property(x => x.ErrorMessage).HasMaxLength(2000);
+
+            // Matching filter: results of a soft-deleted definition are hidden too
+            e.HasQueryFilter(r => !r.NetworkTestDefinition!.IsDeleted);
         });
 
         // NetworkTestStateChange
@@ -57,6 +64,9 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         {
             e.HasKey(x => x.Id);
             e.HasIndex(x => x.ChangedAt);
+
+            // Matching filter: state changes of a soft-deleted definition are hidden too
+            e.HasQueryFilter(s => !s.NetworkTestDefinition!.IsDeleted);
         });
 
         // ReferenceLink

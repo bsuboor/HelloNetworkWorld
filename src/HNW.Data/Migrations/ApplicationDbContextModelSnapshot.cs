@@ -36,6 +36,9 @@ namespace HNW.Data.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("varchar(100)");
 
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetime(6)");
+
                     b.Property<string>("Destination")
                         .IsRequired()
                         .HasMaxLength(253)
@@ -43,6 +46,9 @@ namespace HNW.Data.Migrations
 
                     b.Property<string>("ExpectedStatus")
                         .HasColumnType("longtext");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("tinyint(1)");
 
                     b.Property<bool>("IsEnabled")
                         .HasColumnType("tinyint(1)");

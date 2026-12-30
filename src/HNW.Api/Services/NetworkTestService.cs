@@ -102,8 +102,13 @@ public class NetworkTestService(ApplicationDbContext db) : INetworkTestService
         var def = await db.NetworkTestDefinitions.FindAsync([id], ct)
             ?? throw new NotFoundException($"NetworkTestDefinition {id} not found.");
 
-        // Hard delete for now; switch to soft delete with IsDeleted flag in Phase 2
-        db.NetworkTestDefinitions.Remove(def);
+        // Soft delete: the row and its result history stay in the database.
+        // IsEnabled is also cleared so a deleted test can never be scheduled,
+        // even by a query that bypasses the global filter.
+        def.IsDeleted = true;
+        def.DeletedAt = DateTimeOffset.UtcNow;
+        def.IsEnabled = false;
+        def.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
     }
 
