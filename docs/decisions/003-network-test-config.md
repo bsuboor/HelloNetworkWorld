@@ -429,3 +429,141 @@ prove the form works, so check it in a browser:
    The test appears in the table with a "Pending" badge.
 5. Add another test with the host `https://example.com`. The form shows the
    API's error message and stays open.
+
+---
+
+## Push 4: paged list endpoint
+
+**Commit**: `feat(003): paginate GET /api/network-tests`
+
+### What was built
+
+| File | Change |
+|------|--------|
+| `src/HNW.Api/DTOs/PagedResult.cs` | New. `PagedResult<T>` response envelope and the `Paging` rules. |
+| `src/HNW.Api/Services/INetworkTestService.cs` | `GetAllAsync` takes `page` and `pageSize` and returns a `PagedResult`. |
+| `src/HNW.Api/Services/NetworkTestService.cs` | `GetAllAsync` counts the rows, then loads one page. |
+| `src/HNW.Api/Controllers/NetworkTestsController.cs` | `GetAll` reads `?page=` and `?pageSize=` from the query string. |
+| `tests/HNW.Api.Tests/PagingTests.cs` | New unit tests for the rules and the page maths. |
+| `src/HNW.WebClient/src/api/networkTestsApi.js` | `getNetworkTestsPage` fetches one page. `getNetworkTests` walks every page and still returns an array. |
+
+**This is a breaking change to the response shape.** `GET /api/network-tests`
+used to return a JSON array. It now returns an object:
+
+```json
+{
+  "items": [ { "id": "...", "name": "..." } ],
+  "page": 1,
+  "pageSize": 50,
+  "totalCount": 3,
+  "totalPages": 1,
+  "hasNextPage": false
+}
+```
+
+- `page` defaults to 1. `pageSize` defaults to 50. The largest `pageSize` is 200.
+- A value outside the allowed range returns 400.
+- The React pages were updated in this same commit. `TestsPage.jsx` and
+  `DashboardPage.jsx` did not change, because `getNetworkTests` still gives
+  them an array.
+
+### Why it was built this way
+
+FR-003-01 asks for a paginated list. The endpoint returned every row. Each
+row also triggers a lookup of its latest result, so an unbounded list means
+an unbounded `IN (...)` clause. A page limit puts a ceiling on both.
+
+### Decisions
+
+#### D23. The response is an envelope object, not an array with headers
+
+- Pros: the totals travel with the data, so a client needs no extra request
+  to know how many pages exist. Feature 005 needs the same thing for result
+  history (FR-005-01), so one shared type serves both.
+- Cons: every consumer of the old array breaks and must be updated.
+- Rejected, keep the array and put the total in an `X-Total-Count` header: no
+  breaking change, but the browser can only read that header across origins
+  if CORS exposes it. Local development is cross-origin (5175 to 5200), so
+  `Program.cs` would need a CORS change, and a forgotten header fails
+  silently.
+- Rejected, leave the list unpaged: does not meet FR-003-01.
+
+#### D24. Page-number paging (`page` and `pageSize`), not a cursor
+
+- Pros: simple to call and to reason about. A client can jump to any page.
+  It is the format FR-005-01 already uses for results.
+- Cons: the database still reads and discards the skipped rows, so deep pages
+  get slower. A row added or deleted between two requests can shift a row
+  onto the next page.
+- Rejected, cursor (keyset) paging: stable and fast at any depth, but harder
+  to use and not needed for a table that holds tens of rows.
+
+#### D25. Out-of-range values return 400, they are not silently clamped
+
+- Pros: a client that asks for 1000 rows learns that it got an error. With
+  clamping it would receive 200 rows and might believe that was everything.
+- Cons: a careless client gets an error where clamping would have worked.
+
+#### D26. Default page size 50, maximum 200, maximum page number 100,000
+
+- 50 covers any realistic number of tests in one request.
+- 200 bounds the latest-result lookup to 200 ids.
+- The page cap keeps `(page - 1) * pageSize` far inside the range of `int`,
+  so the row offset cannot overflow. A unit test covers the largest case.
+- Cons: the numbers are judgement calls, not measured limits.
+
+#### D27. Ordering is `CreatedAt` descending, then `Id`
+
+- Pros: two rows with the same `CreatedAt` always sort the same way. Without
+  a tie-breaker a row could appear on two pages or on none.
+- Cons: `Id` is a random GUID, so the tie-break order has no meaning. It only
+  needs to be stable.
+
+#### D28. The shared types live in `src/HNW.Api/DTOs/`
+
+`CODING_STANDARDS.md` section 4 lists a `DTOs/` folder, but the existing DTOs
+sit inside `INetworkTestService.cs`.
+
+- Pros: `PagedResult<T>` is used by more than one service, so it does not
+  belong in one service's file. The new file follows the documented layout.
+- Cons: DTOs now live in two places.
+- Rejected, move the existing DTOs into `DTOs/` as well: a refactor of code
+  that works, in a commit about something else.
+
+#### D29. The React client loads every page and keeps giving the pages an array
+
+- Pros: the tests table and the dashboard need all tests at once (the
+  dashboard counts them). Neither page had to change, so the risk of a
+  regression is low.
+- Cons: the browser still loads every test, so paging protects the API
+  contract more than it reduces work today. Above 200 tests the client makes
+  one request per 200.
+- Rejected, a pager control under the tests table: real server-side paging in
+  the UI, but the dashboard would still need the full list, and the page
+  count today is one.
+- Safety: the page walk stops after 50 pages (10,000 tests) so a bad
+  `hasNextPage` value can never loop forever.
+
+#### D30. The total is a separate `COUNT` query
+
+- Cons: two queries per request, and the count can be one off if a row is
+  added between them.
+- Rejected, one query with a window function (`COUNT(*) OVER ()`): EF Core
+  cannot express it in LINQ without raw SQL.
+
+### How to check it
+
+```powershell
+dotnet build HNW.sln
+dotnet test HNW.sln
+```
+
+`npx vite build` passed. With the API and the client running:
+
+1. `GET /api/network-tests` returns the object shown above.
+2. `GET /api/network-tests?page=1&pageSize=1` returns one item, and
+   `hasNextPage` is true when more than one test exists.
+3. `GET /api/network-tests?pageSize=500` returns 400.
+4. `GET /api/network-tests?page=0` returns 400.
+5. `http://localhost:5175/tests` and `http://localhost:5175/` still list the
+   tests.

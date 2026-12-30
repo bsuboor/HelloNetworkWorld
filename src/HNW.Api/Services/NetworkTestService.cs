@@ -10,9 +10,10 @@
  * AI-assisted: service implementation; reviewed and directed by Ryan Loiselle.
  *
  * Modified December 2026 by Bilal Suboor with Claude (feature 003):
- * soft delete, request validation, default port resolution.
+ * soft delete, request validation, default port resolution, paged list.
  */
 
+using HNW.Api.DTOs;
 using HNW.Api.Infrastructure;
 using HNW.Data;
 using HNW.Data.Models;
@@ -22,17 +23,35 @@ namespace HNW.Api.Services;
 
 public class NetworkTestService(ApplicationDbContext db) : INetworkTestService
 {
+    // ── CONSTANTS ────────────────────────────────────────────────────────────
+
+    // largest page a client may request from GET /api/network-tests
+    public const int MaxPageSize = 200;
+
     // ── QUERIES ──────────────────────────────────────────────────────────────
 
-    // returns all network test definitions with their latest result, newest first
-    public async Task<IReadOnlyList<NetworkTestDefinitionDto>> GetAllAsync(CancellationToken ct = default)
+    // returns one page of network test definitions with their latest result, newest first;
+    // throws BadRequestException when page or pageSize is out of range
+    public async Task<PagedResult<NetworkTestDefinitionDto>> GetAllAsync(
+        int page, int pageSize, CancellationToken ct = default)
     {
+        var pagingError = Paging.Validate(page, pageSize, MaxPageSize);
+        if (pagingError is not null)
+            throw new BadRequestException(pagingError);
+
+        var totalCount = await db.NetworkTestDefinitions.CountAsync(ct);
+
+        // Id is a tie-breaker: without it, two rows with the same CreatedAt could
+        // swap places between requests and appear on two pages or on none.
         var defs = await db.NetworkTestDefinitions
             .AsNoTracking()
             .OrderByDescending(d => d.CreatedAt)
+            .ThenBy(d => d.Id)
+            .Skip(Paging.Offset(page, pageSize))
+            .Take(pageSize)
             .ToListAsync(ct);
 
-        // Attach most recent result per definition
+        // Attach most recent result per definition (only for the rows on this page)
         var ids = defs.Select(d => d.Id).ToList();
         var lastResults = await db.NetworkTestResults
             .Where(r => ids.Contains(r.NetworkTestDefinitionId))
@@ -41,7 +60,8 @@ public class NetworkTestService(ApplicationDbContext db) : INetworkTestService
             .ToListAsync(ct);
 
         var resultMap = lastResults.ToDictionary(r => r.NetworkTestDefinitionId);
-        return defs.Select(d => ToDto(d, resultMap.GetValueOrDefault(d.Id))).ToList();
+        var items = defs.Select(d => ToDto(d, resultMap.GetValueOrDefault(d.Id))).ToList();
+        return new PagedResult<NetworkTestDefinitionDto>(items, page, pageSize, totalCount);
     }
 
     // returns a single definition by id; throws NotFoundException if not found

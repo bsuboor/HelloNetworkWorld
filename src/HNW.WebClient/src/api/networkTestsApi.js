@@ -27,10 +27,30 @@ client.interceptors.request.use(config => {
 
 // ── QUERIES ──────────────────────────────────────────────────────────────────
 
-// returns all network test definitions with latest result summary
-export const getNetworkTests = async () => {
-  const { data } = await client.get('/api/network-tests');
+// Largest page the API allows for /api/network-tests (NetworkTestService.MaxPageSize)
+const TESTS_MAX_PAGE_SIZE = 200;
+// Safety stop for the page walk below: 50 pages x 200 = 10,000 tests
+const TESTS_MAX_PAGES = 50;
+
+// returns one page of test definitions:
+// { items, page, pageSize, totalCount, totalPages, hasNextPage }
+export const getNetworkTestsPage = async (page = 1, pageSize = TESTS_MAX_PAGE_SIZE) => {
+  const { data } = await client.get('/api/network-tests', {
+    params: { page, pageSize },
+  });
   return data;
+};
+
+// returns every network test definition (with latest result summary) as one array.
+// The list endpoint is paged, so this walks the pages until the API reports no more.
+export const getNetworkTests = async () => {
+  const all = [];
+  for (let page = 1; page <= TESTS_MAX_PAGES; page += 1) {
+    const result = await getNetworkTestsPage(page);
+    all.push(...result.items);
+    if (!result.hasNextPage) break;
+  }
+  return all;
 };
 
 // returns a single test definition by id

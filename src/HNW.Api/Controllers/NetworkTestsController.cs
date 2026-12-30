@@ -9,6 +9,7 @@
  * AI-assisted: controller scaffolding; reviewed and directed by Ryan Loiselle.
  */
 
+using HNW.Api.DTOs;
 using HNW.Api.Services;
 using Microsoft.AspNetCore.Mvc;
 
@@ -20,12 +21,16 @@ public class NetworkTestsController(INetworkTestService service) : ControllerBas
 {
     // ── QUERIES ──────────────────────────────────────────────────────────────
 
-    // returns all network test definitions
+    // returns one page of network test definitions (FR-003-01).
+    // Query: ?page=1&pageSize=50. Response: PagedResult with items and totals.
     [HttpGet]
-    public async Task<IActionResult> GetAll(CancellationToken ct)
+    public async Task<IActionResult> GetAll(
+        [FromQuery] int page = Paging.DefaultPage,
+        [FromQuery] int pageSize = Paging.DefaultPageSize,
+        CancellationToken ct = default)
     {
-        var items = await service.GetAllAsync(ct);
-        return Ok(items);
+        var result = await service.GetAllAsync(page, pageSize, ct);
+        return Ok(result);
     }
 
     // returns a single network test definition by id

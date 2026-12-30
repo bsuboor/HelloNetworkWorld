@@ -8,6 +8,7 @@
  * AI-assisted: interface scaffolding; reviewed and directed by Ryan Loiselle.
  */
 
+using HNW.Api.DTOs;
 using HNW.Data.Models;
 
 namespace HNW.Api.Services;
@@ -57,8 +58,9 @@ public record UpdateNetworkTestRequest(
 
 public interface INetworkTestService
 {
-    // returns all network test definitions, newest first
-    Task<IReadOnlyList<NetworkTestDefinitionDto>> GetAllAsync(CancellationToken ct = default);
+    // returns one page of network test definitions, newest first;
+    // throws BadRequestException when page or pageSize is out of range
+    Task<PagedResult<NetworkTestDefinitionDto>> GetAllAsync(int page, int pageSize, CancellationToken ct = default);
 
     // returns a single definition by id; throws NotFoundException if not found
     Task<NetworkTestDefinitionDto> GetByIdAsync(Guid id, CancellationToken ct = default);
