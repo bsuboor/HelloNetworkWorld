@@ -93,6 +93,17 @@ public class CronScheduleTests
         Assert.Equal(new[] { 10, 15, 20, 40 }, mixed.ToArray());
     }
 
+    // Decision D38: a step larger than the range leaves only the first value,
+    // so */60 in the minute field means "minute 0", the same as 0 * * * *.
+    [Fact]
+    public void StepOfSixtyInTheMinuteField_IsAcceptedAndMeansMinuteZero()
+    {
+        Assert.True(CronSchedule.TryExpandField("*/60", 0, 59, out var minutes));
+        Assert.Equal(new[] { 0 }, minutes.ToArray());
+
+        Assert.Null(CronSchedule.Validate("*/60 * * * *"));
+    }
+
     [Fact]
     public void Normalise_CollapsesWhitespace()
     {

@@ -625,3 +625,187 @@ buttons have `aria-label="Close"`.
 1. `http://localhost:5175/` shows "Healthy", "Unhealthy" or "Pending" on each
    tile with no emoji.
 2. `http://localhost:5175/tests` shows a button labelled "Run".
+
+---
+
+## Push 6: default seeded tests
+
+**Commit**: `feat(003): seed the default network tests on startup`
+
+### What was built
+
+| File | Change |
+|------|--------|
+| `src/HNW.Api/Services/NetworkTestSeeder.cs` | New. Holds the three default tests and inserts the ones that are missing. |
+| `src/HNW.Api/Program.cs` | Registers the seeder and runs it once at startup, right after `Migrate()`. |
+| `tests/HNW.Api.Tests/NetworkTestSeederTests.cs` | New tests for the defaults and for the seeding rules. |
+| `tests/HNW.Api.Tests/CronScheduleTests.cs` | One new test that pins how `*/60` is expanded (see D38). |
+| `tests/HNW.Api.Tests/HNW.Api.Tests.csproj` | Added `Microsoft.EntityFrameworkCore.InMemory` 9.0.0 for the seeder tests. |
+
+The three defaults:
+
+| Fixed id (last digits) | Name | Destination | Port | Type | Schedule |
+|------------------------|------|-------------|------|------|----------|
+| `...0001` | BC Gov Common SSO (OIDC) | `common-sso.justice.gov.bc.ca` | 443 | `OidcProvider` | `*/15 * * * *` |
+| `...0002` | Google Public DNS | `8.8.8.8` | 53 | `DnsResolve` | `*/30 * * * *` |
+| `...0003` | Cloudflare NTP | `time.cloudflare.com` | 123 | `NtpServer` | `0 * * * *` |
+
+Behaviour at every startup:
+
+1. The seeder looks up the three fixed ids, including soft-deleted rows.
+2. It inserts only the defaults whose id has never existed.
+3. It never updates or restores an existing row.
+
+### Why it was built this way
+
+FR-003-11 asks for three default tests on first startup. They give features
+004 and 005 real rows to run and report on. The rules for this push were set
+before it was built: fixed ids, an existence check that uses
+`IgnoreQueryFilters()`, a deleted default must stay deleted, and startup must
+never fail on a duplicate id.
+
+### Decisions
+
+#### D33. Seeding runs in code at startup, not as `HasData` in a migration
+
+The reference links are seeded with `HasData`. The tests are not. An earlier
+recommendation in this project was to put the test seed into the soft delete
+migration with `HasData`. That recommendation was reversed here.
+
+- Pros: these rows are user data. A user can edit, disable or delete a
+  default test. `HasData` is meant for fixed reference data: EF Core tracks
+  those rows in the model snapshot, and a later change to the seed produces a
+  migration that overwrites or deletes the row. A startup seeder only ever
+  inserts. It also needs no hand-written migration (see D5).
+- Cons: the project now seeds in two different ways. The seeder runs a query
+  on every startup.
+- Rejected, `HasData`: explained above.
+- Rejected, a SQL script run by hand: easy to forget in a new environment.
+
+#### D34. Fixed ids, and the existence check ignores the soft delete filter
+
+- Pros: a fixed id is how the seeder recognises its own rows, whatever a user
+  renamed them to. `IgnoreQueryFilters()` makes a soft-deleted default count
+  as "exists". Without it the seeder would try to insert the row again and
+  fail on a duplicate primary key.
+- Cons: the ids are hand-picked values (`00000003-0000-0000-0000-00000000000N`),
+  not random GUIDs. They must never be changed.
+- Rejected, match on destination and service type: a user who edits the
+  destination of a default would get a second copy on the next startup.
+
+#### D35. Insert what is missing, per id. Do not only seed an empty table
+
+- Pros: a database that already has user-created tests still receives the
+  defaults. A default added in a later release would reach existing
+  environments.
+- Cons: "first startup" in the spec is read loosely. An environment that
+  already has tests gains three more on the startup after this deploys.
+- Rejected, seed only when the table is empty: an existing development
+  database would never get the defaults.
+
+#### D36. One row per save, and a duplicate key from another instance is tolerated
+
+Two copies of the API can start at the same moment in OpenShift. Both can
+pass the existence check, and then one insert fails on the primary key.
+
+- Pros: the seeder catches `DbUpdateException`, checks whether the row now
+  exists, and carries on if it does. Startup does not fail. Any other
+  database error is rethrown, so a real fault is not hidden.
+- Cons: three small saves instead of one. The extra check costs one query,
+  only in the failure case.
+- Rejected, one save for all three rows: one duplicate would roll back the
+  other two inserts.
+- Not covered by a unit test: the in-memory provider does not raise
+  `DbUpdateException` for a duplicate key, so this path is checked by reading
+  the code. See D41.
+
+#### D37. DEPARTURE FROM FR-003-11: the NTP default targets `time.cloudflare.com`, not `1.1.1.1`
+
+**For Ryan to confirm.** The spec lists `1.1.1.1` (port 123, `NtpServer`).
+
+- Reason: `1.1.1.1` is Cloudflare's public DNS resolver. It is not expected
+  to answer NTP on UDP 123, so that default would fail on every run in every
+  environment. A default that always fails teaches users to ignore red tiles.
+  `time.cloudflare.com` is Cloudflare's public NTP service.
+- Pros: the default test can pass when the network path is open, which is
+  what a connectivity check should show.
+- Cons: it departs from the written spec. The destination is a host name, so
+  the test now also depends on DNS resolution. A failure can mean "DNS is
+  blocked" or "NTP is blocked".
+- Not verified: no NTP request was sent to either address while building
+  this. The claim about `1.1.1.1` should be confirmed before the spec is
+  changed.
+- Also for Ryan: `CODING_STANDARDS.md` section 10 lists the default egress
+  rules as DNS (53) and `common-sso.justice.gov.bc.ca` (443). Neither target
+  has an egress rule for UDP 123, so on Emerald this test fails until a
+  NetworkPolicy allows it. That may be the intended demonstration.
+- Rejected, keep `1.1.1.1` as written: follows the spec but ships a default
+  that is expected to fail.
+- Rejected, drop the NTP default: the spec asks for three.
+
+#### D38. "Every 60 minutes" is stored as `0 * * * *`, because it is clearer
+
+`CronSchedule` accepts both `0 * * * *` and `*/60 * * * *`. It expands
+`*/60` to the single value minute 0, so the two forms run at exactly the same
+times. A unit test now pins that behaviour.
+
+- Pros of `0 * * * *`: it states the schedule directly, "at minute 0 of every
+  hour". `*/60` only works because a step larger than the range leaves just
+  the first value, which a reader has to know.
+- Cons: none in behaviour. It is a readability choice.
+- Rejected, `*/60 * * * *`: valid here, but less clear.
+- Follow-up for feature 004: Quartz.NET is expected to reject a minute step
+  above 59, so `*/60` may not be accepted if a field is passed to Quartz as
+  written. The conversion to Quartz format should be built from the expanded
+  value sets, not from the raw text, and a test should cover `*/60`. This has
+  not been verified against Quartz yet.
+
+#### D39. The seeder writes to the database directly, not through `NetworkTestService`
+
+- Pros: `CreateAsync` always generates a new id, so it cannot produce the
+  fixed ids that D34 needs.
+- Cons: the seeder skips request validation and, later, the scheduler and
+  policy hooks. Two things cover that: a unit test runs every default through
+  `NetworkTestValidator`, and feature 004 loads all enabled tests into the
+  scheduler at startup, after seeding has finished.
+
+#### D40. The seeder runs in `Program.cs` after `Migrate()`, not as a hosted service
+
+`CODING_STANDARDS.md` section 9 mentions an `IHostedService` seed for links.
+
+- Pros: the order is explicit and guaranteed. The table exists before the
+  seeder runs, and the rows exist before the scheduler (004) loads them.
+- Cons: seeding blocks startup for a few milliseconds. `Program.cs` gains its
+  first `await`.
+- Rejected, a hosted service: hosted services start in registration order,
+  which is easy to break by reordering two lines.
+
+#### D41. The seeder tests use the EF Core in-memory provider
+
+- Pros: the tests need no MariaDB, so they run anywhere, including CI without
+  a database service. The provider supports global query filters and
+  `IgnoreQueryFilters()`, which is the behaviour under test.
+- Cons: it is not MariaDB. It does not enforce relational rules the same way
+  and does not raise `DbUpdateException` on a duplicate key (D36).
+- Rejected, test against the real MariaDB service in CI: closer to
+  production, but the tests could not run on a laptop without a database.
+- Rejected, no automated test: the "deleted default is not re-added" rule is
+  the most important rule in this push and should not rely on manual checks.
+
+### How to check it
+
+```powershell
+dotnet build HNW.sln
+dotnet test HNW.sln
+```
+
+With MariaDB running:
+
+1. Start the API. The log shows `Seeded 3 default network test(s).`
+2. `GET /api/network-tests` includes the three defaults.
+3. Restart the API. No seed line is logged, and the list is unchanged.
+4. `DELETE /api/network-tests/00000003-0000-0000-0000-000000000003`, then
+   restart the API. The NTP default does not come back, and startup does not
+   fail.
+5. In MariaDB, `SELECT Id, Name, IsDeleted FROM NetworkTestDefinitions WHERE Id LIKE '00000003-%';`
+   shows three rows, one with `IsDeleted = 1`.

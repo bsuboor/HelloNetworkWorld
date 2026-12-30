@@ -76,6 +76,7 @@ builder.Services.AddProblemDetails();
 // ── Domain Services ──────────────────────────────────────────────────────────
 builder.Services.AddScoped<INetworkTestService, NetworkTestService>();
 builder.Services.AddScoped<IReferenceLinkService, ReferenceLinkService>();
+builder.Services.AddScoped<NetworkTestSeeder>();
 // Scheduler and probe services registered in feature 004
 
 // ── HTTP Pipeline ─────────────────────────────────────────────────────────────
@@ -86,6 +87,10 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
     db.Database.Migrate();
+
+    // Seed the default network tests (FR-003-11). Runs after Migrate so the
+    // table exists, and is safe to run on every startup.
+    await scope.ServiceProvider.GetRequiredService<NetworkTestSeeder>().SeedAsync();
 }
 
 app.UseExceptionHandler();
