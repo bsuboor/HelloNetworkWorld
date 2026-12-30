@@ -292,3 +292,140 @@ With the API running:
    and the detail says the schedule is too frequent.
 3. `POST /api/network-tests` with `"serviceType": "OidcProvider"` and no port
    returns 201 with `"port": 443`.
+
+---
+
+## Push 3: React tests page matches the API
+
+**Commit**: `fix(003): tests page sends 5-field cron and matches the API contract`
+
+### What was built
+
+| File | Change |
+|------|--------|
+| `src/HNW.WebClient/src/pages/TestsPage.jsx` | The form and the table now use the same field names and formats as the API. |
+
+Before this commit, creating a test from the page always failed:
+
+- The cron presets were 6-field Quartz expressions (`0 */5 * * * ?`). Push 2
+  made the API reject those.
+- The form sent `host`. The API expects `destination`.
+- The table read `t.host` and `t.lastResult.passed`. The API returns
+  `destination` and `latestResult.isSuccess`.
+- A 400 from the API was not shown anywhere, so a failed save looked like
+  nothing happened.
+
+Changes:
+
+- Cron presets are 5-field (`*/5 * * * *`, `0 * * * *`, and so on).
+- The form field is `destination`, and the payload contains only fields the
+  API accepts.
+- The port may be left empty when the service type has a default. The page
+  then sends `null` and the API applies the default.
+- Default ports for SMTP (587) and LDAP (636) now match the spec table.
+- The API's `ProblemDetails.detail` is shown in a red alert inside the form.
+- The status badge has a "Pending" state for a test that has never run.
+- The delete prompt no longer says history is removed, because push 1 made
+  delete a soft delete.
+
+### Why it was built this way
+
+This is a targeted repair so the page works again. It is not the full cron
+builder from FR-003-08. That builder (frequency selector, time picker, day
+checkboxes) is a later push. Fixing the contract first gives a working page
+to test the API against.
+
+### Decisions
+
+#### D17. Cron schedules are in UTC
+
+The form states "Times are in UTC". This is a rule for the whole system, not
+only a label.
+
+- Binding on feature 004: the Quartz trigger must set the time zone
+  explicitly with `.InTimeZone(TimeZoneInfo.Utc)`. It must not rely on the
+  server's local time zone.
+- Pros: a schedule runs at the same moment on a developer laptop (Pacific
+  time) and in an OpenShift container (UTC). The meaning of a stored
+  expression does not depend on where the server runs or how it is configured.
+- Cons: a user in BC must convert. BC keeps Pacific time at UTC-7 all year, so
+  the conversion is always "add 7 hours": daily at 08:00 Pacific is 15:00 UTC.
+- Rejected, server local time: the same expression would run at different
+  times in different environments.
+- Rejected, a time zone column per test: a schema change and extra UI that no
+  spec asks for.
+- Rejected, convert browser local time to UTC in the form: the same stored
+  schedule would be entered and read differently by users whose browsers are
+  set to different time zones, and any client other than this page would
+  still need a stated rule.
+- Follow-up: results are stored as UTC and shown in the browser's local time.
+  The cron builder push should repeat the UTC note next to its time picker.
+
+#### D18. Targeted fix now, full cron builder later
+
+- Pros: a small diff that is easy to review. The page works one push earlier.
+- Cons: the "Custom" option still has a text box for a raw cron expression.
+  `CODING_STANDARDS.md` section 8 says users should never type raw cron. The
+  page breaks that rule until the builder push replaces the text box.
+- Rejected, build the full builder in this commit: it would mix a bug fix with
+  a new feature in one commit.
+
+#### D19. The Timeout and Description inputs were removed
+
+The API has no fields for them. The values were silently dropped on save.
+
+- Pros: the form no longer accepts input that is thrown away.
+- Cons: two inputs from the original scaffold are gone.
+- Rejected, add `TimeoutMs` and `Description` columns: a schema change that no
+  spec asks for. The probe timeout is one global setting
+  (`Probe:TimeoutSeconds`, NFR-004-01).
+
+#### D20. An empty port is sent as `null`
+
+- Pros: the API stays the single place that decides the stored port.
+- Cons: the default port table now exists twice, in `NetworkTestValidator.cs`
+  and in `SERVICE_TYPES` in this file. The two can drift.
+- Rejected, an endpoint that returns the service types and their default
+  ports: the right long-term fix, but a new endpoint for an 11-row table that
+  rarely changes.
+
+#### D21. API errors are shown inside the form
+
+One helper, `apiErrorMessage`, reads `detail` from an RFC 7807 response, then
+falls back to the framework's `errors` object, then to the network error.
+
+- Cons: the message is one block of text at the top of the form. It is not
+  placed next to the field that caused it (see D14).
+
+#### D22. The "enabled" checkbox only shows when editing
+
+`CreateNetworkTestRequest` has no `IsEnabled` field, so a new test is always
+enabled. The old "Enable test immediately" checkbox did nothing on create.
+
+- Rejected, add `IsEnabled` to the create request: a contract change for a
+  case the toggle button already covers.
+
+### Known gaps after this push
+
+- The **Run** button calls `POST /api/network-tests/{id}/run-now`, which does
+  not exist until feature 004.
+- The **History** dialog calls the results endpoint, which does not exist
+  until feature 005. It still reads `r.passed` and is fixed there.
+- `src/api/networkTestsApi.js` reads `window.__env__` when the module loads,
+  which is before `main.jsx` has fetched `/config.json`. The base URL is
+  therefore always `http://localhost:5200`. This works for local development
+  and fails in a deployed container. It is not fixed in this commit.
+
+### How to check it
+
+`npx vite build` passed. The build proves the page compiles. It does not
+prove the form works, so check it in a browser:
+
+1. Start the API (`dotnet run --project src/HNW.Api`) and the client
+   (`npm run dev` in `src/HNW.WebClient`).
+2. Open `http://localhost:5175/tests` and click **+ Add Test**.
+3. Choose "OIDC Provider". The port fills with 443.
+4. Enter `common-sso.justice.gov.bc.ca`, keep "Every 15 minutes", and save.
+   The test appears in the table with a "Pending" badge.
+5. Add another test with the host `https://example.com`. The form shows the
+   API's error message and stays open.

@@ -11,6 +11,10 @@
  * Implements: 003-network-test-config, 004-network-test-execution
  * AI-assisted: component scaffold + TanStack Query integration;
  * reviewed and directed by Ryan Loiselle.
+ *
+ * Modified December 2026 by Bilal Suboor with Claude (feature 003):
+ * the form and table now match the API contract (destination, latestResult,
+ * 5-field cron, optional port) and show validation errors from the API.
  */
 
 import { useState } from "react";
@@ -33,8 +37,8 @@ const SERVICE_TYPES = [
   { value: "HttpEndpoint",    label: "HTTP Endpoint",      defaultPort: 443  },
   { value: "DnsResolve",      label: "DNS Resolve",        defaultPort: 53   },
   { value: "NtpServer",       label: "NTP Server",         defaultPort: 123  },
-  { value: "SmtpRelay",       label: "SMTP Relay",         defaultPort: 25   },
-  { value: "LdapServer",      label: "LDAP Server",        defaultPort: 389  },
+  { value: "SmtpRelay",       label: "SMTP Relay",         defaultPort: 587  },
+  { value: "LdapServer",      label: "LDAP Server",        defaultPort: 636  },
   { value: "OidcProvider",    label: "OIDC Provider",      defaultPort: 443  },
   { value: "DatabaseServer",  label: "External Database",  defaultPort: null, hint: "Oracle 1521 · SQL Server 1433 · PostgreSQL 5432 · MySQL 3306" },
   { value: "FileService",     label: "File Service",       defaultPort: 445  },
@@ -42,26 +46,44 @@ const SERVICE_TYPES = [
   { value: "CustomTcp",       label: "Custom TCP",         defaultPort: null },
 ];
 
-/** Common cron presets for the builder */
+/**
+ * Common cron presets for the builder.
+ * Standard 5-field cron: minute hour day-of-month month day-of-week.
+ * The API rejects 6-field Quartz expressions and anything under 5 minutes apart.
+ */
 const CRON_PRESETS = [
-  { label: "Every 5 minutes",  value: "0 */5 * * * ?" },
-  { label: "Every 15 minutes", value: "0 */15 * * * ?" },
-  { label: "Every 30 minutes", value: "0 */30 * * * ?" },
-  { label: "Every hour",       value: "0 0 * * * ?" },
-  { label: "Every 6 hours",    value: "0 0 */6 * * ?" },
-  { label: "Daily at midnight",value: "0 0 0 * * ?" },
+  { label: "Every 5 minutes",  value: "*/5 * * * *" },
+  { label: "Every 15 minutes", value: "*/15 * * * *" },
+  { label: "Every 30 minutes", value: "*/30 * * * *" },
+  { label: "Every hour",       value: "0 * * * *" },
+  { label: "Every 6 hours",    value: "0 */6 * * *" },
+  { label: "Daily at midnight",value: "0 0 * * *" },
   { label: "Custom",           value: "custom" },
 ];
 
+/** Form state. Field names match the API request (CreateNetworkTestRequest). */
 const EMPTY_FORM = {
   name:           "",
-  host:           "",
+  destination:    "",
   port:           "",
   serviceType:    "TcpPort",
-  cronExpression: "0 */5 * * * ?",
-  timeoutMs:      5000,
+  cronExpression: "*/15 * * * *",
   isEnabled:      true,
-  description:    "",
+};
+
+// ── Helpers ─────────────────────────────────────────────────────────────────
+
+/** Default port for a service type, or null when the user must supply one */
+const defaultPortFor = (serviceType) =>
+  SERVICE_TYPES.find((s) => s.value === serviceType)?.defaultPort ?? null;
+
+/** Readable message from a failed API call (RFC 7807 ProblemDetails or a network error) */
+const apiErrorMessage = (error) => {
+  const problem = error?.response?.data;
+  if (problem?.detail) return problem.detail;
+  if (problem?.errors) return Object.values(problem.errors).flat().join(" ");
+  if (problem?.title)  return problem.title;
+  return error?.message ?? "The request failed.";
 };
 
 // ── Sub-components ──────────────────────────────────────────────────────────
@@ -89,17 +111,17 @@ function CronBuilder({ value, onChange }) {
         </select>
       </div>
       <div className="hnw-form-group">
-        <label htmlFor="cron-expression">Cron expression (6-field Quartz)</label>
+        <label htmlFor="cron-expression">Cron expression (5 fields)</label>
         <input
           id="cron-expression"
           type="text"
           value={value}
           onChange={(e) => { setPreset("custom"); onChange(e.target.value); }}
-          placeholder="0 */5 * * * ?"
+          placeholder="*/15 * * * *"
         />
         <p className="hnw-form-hint">
-          Format: <code>seconds minutes hours day-of-month month day-of-week</code>.
-          Use <code>?</code> for unused day fields.
+          Format: <code>minute hour day-of-month month day-of-week</code>.
+          Runs must be at least 5 minutes apart. Times are in UTC.
         </p>
       </div>
     </div>
@@ -112,13 +134,11 @@ function TestFormModal({ test, onClose, onSaved }) {
     isEdit
       ? {
           name:           test.name,
-          host:           test.host,
-          port:           test.port,
+          destination:    test.destination,
+          port:           test.port ?? "",
           serviceType:    test.serviceType,
           cronExpression: test.cronExpression,
-          timeoutMs:      test.timeoutMs,
           isEnabled:      test.isEnabled,
-          description:    test.description ?? "",
         }
       : { ...EMPTY_FORM }
   );
@@ -141,11 +161,11 @@ function TestFormModal({ test, onClose, onSaved }) {
 
   const handleServiceTypeChange = (e) => {
     const svcType = e.target.value;
-    const def = SERVICE_TYPES.find((s) => s.value === svcType);
+    // pre-fill the default port; clear the field when the type has no default
     setForm((prev) => ({
       ...prev,
       serviceType: svcType,
-      port: def?.defaultPort ?? (svcType === "DatabaseServer" ? "" : prev.port),
+      port: defaultPortFor(svcType) ?? "",
     }));
   };
 
@@ -153,13 +173,23 @@ function TestFormModal({ test, onClose, onSaved }) {
   const activeServiceType = SERVICE_TYPES.find((s) => s.value === form.serviceType);
   const portHint = activeServiceType?.hint ?? null;
 
+  // The port may be left empty only when the service type has a default port
+  const portIsRequired = defaultPortFor(form.serviceType) === null;
+
+  // Quick checks for instant feedback. The API repeats and extends them
+  // (destination format, minimum schedule interval) and is the source of truth.
   const validate = () => {
     const errs = {};
-    if (!form.name.trim())           errs.name = "Name is required";
-    if (!form.host.trim())           errs.host = "Host / IP is required";
-    if (!form.port || form.port < 1 || form.port > 65535)
+    const port = form.port === "" ? null : Number(form.port);
+    if (!form.name.trim())        errs.name = "Name is required";
+    if (!form.destination.trim()) errs.destination = "Host / IP is required";
+    if (port === null) {
+      if (portIsRequired) errs.port = "Port is required for this service type";
+    } else if (!Number.isInteger(port) || port < 1 || port > 65535) {
       errs.port = "Port must be 1–65535";
-    if (!form.cronExpression.trim()) errs.cronExpression = "Cron expression is required";
+    }
+    if (form.cronExpression.trim().split(/\s+/).length !== 5)
+      errs.cronExpression = "Cron expression must have 5 fields";
     setErrors(errs);
     return Object.keys(errs).length === 0;
   };
@@ -167,7 +197,17 @@ function TestFormModal({ test, onClose, onSaved }) {
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!validate()) return;
-    mutation.mutate({ ...form, port: Number(form.port), timeoutMs: Number(form.timeoutMs) });
+
+    // Payload matches CreateNetworkTestRequest. A null port tells the API to
+    // apply the service type default. isEnabled is only accepted on update.
+    const payload = {
+      name:           form.name.trim(),
+      destination:    form.destination.trim(),
+      port:           form.port === "" ? null : Number(form.port),
+      serviceType:    form.serviceType,
+      cronExpression: form.cronExpression.trim(),
+    };
+    mutation.mutate(isEdit ? { ...payload, isEnabled: form.isEnabled } : payload);
   };
 
   return (
@@ -179,6 +219,11 @@ function TestFormModal({ test, onClose, onSaved }) {
         </div>
         <form onSubmit={handleSubmit}>
           <div className="hnw-modal__body">
+            {mutation.isError && (
+              <div className="hnw-alert hnw-alert--error" role="alert">
+                {apiErrorMessage(mutation.error)}
+              </div>
+            )}
             <div className="hnw-form-group">
               <label htmlFor="test-name">Name *</label>
               <input
@@ -204,14 +249,14 @@ function TestFormModal({ test, onClose, onSaved }) {
                 <label htmlFor="test-host">Host / IP / FQDN *</label>
                 <input
                   id="test-host"
-                  value={form.host}
-                  onChange={(e) => setField("host", e.target.value)}
+                  value={form.destination}
+                  onChange={(e) => setField("destination", e.target.value)}
                   placeholder="e.g. common-sso.justice.gov.bc.ca"
                 />
-                {errors.host && <p className="hnw-form-error">{errors.host}</p>}
+                {errors.destination && <p className="hnw-form-error">{errors.destination}</p>}
               </div>
               <div className="hnw-form-group" style={{ margin: 0 }}>
-                <label htmlFor="test-port">Port *</label>
+                <label htmlFor="test-port">Port{portIsRequired ? " *" : ""}</label>
                 <input
                   id="test-port"
                   type="number"
@@ -234,40 +279,19 @@ function TestFormModal({ test, onClose, onSaved }) {
               <p className="hnw-form-error">{errors.cronExpression}</p>
             )}
 
-            <div className="hnw-form-group">
-              <label htmlFor="test-timeout">Timeout (ms)</label>
-              <input
-                id="test-timeout"
-                type="number"
-                min="500"
-                max="30000"
-                value={form.timeoutMs}
-                onChange={(e) => setField("timeoutMs", e.target.value)}
-              />
-              <p className="hnw-form-hint">500–30000 ms. Default: 5000.</p>
-            </div>
-
-            <div className="hnw-form-group">
-              <label htmlFor="test-description">Description (optional)</label>
-              <textarea
-                id="test-description"
-                rows={2}
-                value={form.description}
-                onChange={(e) => setField("description", e.target.value)}
-                placeholder="What is this test checking?"
-              />
-            </div>
-
-            <div className="hnw-form-group" style={{ marginBottom: 0 }}>
-              <label style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: "normal" }}>
-                <input
-                  type="checkbox"
-                  checked={form.isEnabled}
-                  onChange={(e) => setField("isEnabled", e.target.checked)}
-                />
-                Enable test immediately
-              </label>
-            </div>
+            {/* A new test is always created enabled, so the switch only shows when editing */}
+            {isEdit && (
+              <div className="hnw-form-group" style={{ marginBottom: 0 }}>
+                <label style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: "normal" }}>
+                  <input
+                    type="checkbox"
+                    checked={form.isEnabled}
+                    onChange={(e) => setField("isEnabled", e.target.checked)}
+                  />
+                  Test is enabled
+                </label>
+              </div>
+            )}
           </div>
 
           <div className="hnw-modal__footer">
@@ -367,12 +391,20 @@ export default function TestsPage() {
   });
 
   const handleDelete = (test) => {
-    if (!window.confirm(`Delete "${test.name}"? This will remove all history.`)) return;
+    if (!window.confirm(`Delete "${test.name}"? It will stop running and disappear from this list.`)) return;
     deleteMutation.mutate(test.id);
   };
 
   const svcLabel = (type) =>
     SERVICE_TYPES.find((s) => s.value === type)?.label ?? type;
+
+  // badge state from the API's latestResult: disabled, pending (never run), pass or fail
+  const statusOf = (t) => {
+    if (!t.isEnabled)    return "disabled";
+    if (!t.latestResult) return "pending";
+    return t.latestResult.isSuccess ? "pass" : "fail";
+  };
+  const STATUS_LABELS = { disabled: "Disabled", pending: "Pending", pass: "Pass", fail: "Fail" };
 
   return (
     <>
@@ -415,23 +447,20 @@ export default function TestsPage() {
               <tr key={t.id} style={{ opacity: t.isEnabled ? 1 : 0.6 }}>
                 <td>
                   <strong>{t.name}</strong>
-                  {t.description && (
-                    <div style={{ fontSize: "0.8125rem", color: "#6b6b6b" }}>{t.description}</div>
-                  )}
                 </td>
                 <td style={{ fontFamily: "monospace" }}>
-                  {t.host}:{t.port}
+                  {t.destination}:{t.port ?? "—"}
                 </td>
                 <td>{svcLabel(t.serviceType)}</td>
                 <td style={{ fontSize: "0.8125rem", fontFamily: "monospace" }}>{t.cronExpression}</td>
                 <td>
-                  <span className={`hnw-badge hnw-badge--${t.isEnabled ? (t.lastResult?.passed ? "pass" : "fail") : "disabled"}`}>
-                    {t.isEnabled ? (t.lastResult ? (t.lastResult.passed ? "Pass" : "Fail") : "Pending") : "Disabled"}
+                  <span className={`hnw-badge hnw-badge--${statusOf(t)}`}>
+                    {STATUS_LABELS[statusOf(t)]}
                   </span>
                 </td>
                 <td style={{ fontSize: "0.8125rem" }}>
-                  {t.lastResult
-                    ? `${t.lastResult.latencyMs ?? "—"} ms — ${new Date(t.lastResult.executedAt).toLocaleTimeString()}`
+                  {t.latestResult
+                    ? `${t.latestResult.latencyMs ?? "—"} ms — ${new Date(t.latestResult.executedAt).toLocaleTimeString()}`
                     : "—"}
                 </td>
                 <td>
