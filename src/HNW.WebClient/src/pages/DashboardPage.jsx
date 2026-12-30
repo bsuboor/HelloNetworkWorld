@@ -92,7 +92,7 @@ function TestTile({ test, isSelected, onClick }) {
   const result  = test.latestResult;
   const status  = !result ? 'pending' : result.isSuccess ? 'pass' : 'fail';
   const colour  = status === 'pass' ? COLOUR_PASS : status === 'fail' ? COLOUR_FAIL : COLOUR_PENDING;
-  const statusLabel = status === 'pass' ? '✅ Healthy' : status === 'fail' ? '❌ Unhealthy' : '⏳ Pending';
+  const statusLabel = status === 'pass' ? 'Healthy' : status === 'fail' ? 'Unhealthy' : 'Pending';
 
   return (
     <button
@@ -118,7 +118,7 @@ function TestTile({ test, isSelected, onClick }) {
       )}
       {test.policyStatus === 'PrPending' && (
         <div className="hnw-test-tile__policy-badge">
-          🔔 Network Policy PR Pending —{' '}
+          Network Policy PR Pending —{' '}
           <a href={test.policyPrUrl} target="_blank" rel="noreferrer">View PR</a>
         </div>
       )}

@@ -567,3 +567,61 @@ dotnet test HNW.sln
 4. `GET /api/network-tests?page=0` returns 400.
 5. `http://localhost:5175/tests` and `http://localhost:5175/` still list the
    tests.
+
+---
+
+## Push 5: no emojis in the user interface
+
+**Commit**: `style(003): remove emojis from the web client`
+
+### What was built
+
+| File | Line | Before | After |
+|------|------|--------|-------|
+| `src/HNW.WebClient/src/pages/DashboardPage.jsx` | status label | `✅ Healthy` | `Healthy` |
+| `src/HNW.WebClient/src/pages/DashboardPage.jsx` | status label | `❌ Unhealthy` | `Unhealthy` |
+| `src/HNW.WebClient/src/pages/DashboardPage.jsx` | status label | `⏳ Pending` | `Pending` |
+| `src/HNW.WebClient/src/pages/DashboardPage.jsx` | policy badge | `🔔 Network Policy PR Pending` | `Network Policy PR Pending` |
+| `src/HNW.WebClient/src/pages/TestsPage.jsx` | Run button | `▶ Run` | `Run` |
+
+These were the only five emojis in the web client. Every one of them already
+had text beside it, so no label was left empty.
+
+### Why it was built this way
+
+The interface should look professional. Emojis also render differently on
+each operating system, and a screen reader reads them aloud ("white heavy
+check mark Healthy").
+
+### Decisions
+
+#### D31. The web client shows no emojis, and this overrides FR-005-06
+
+FR-005-06 in the feature 005 spec asks for the text "⏳ Pending first run".
+Feature 005 will show "Pending first run" without the emoji.
+
+- Pros: one consistent, text-based style. Status is carried by the word and
+  by the BC Gov colour on the tile, so nothing depends on an emoji font.
+- Cons: the page differs from the letter of the spec. Colour plus text is a
+  little less eye-catching than an icon.
+- Rejected, replace the emojis with icons from an icon library: a new
+  dependency for five labels.
+- Rule for later pushes: where a symbol is the only label on a button or a
+  status, use text.
+
+#### D32. Typographic symbols were left in place
+
+`×` on the dialog close buttons, `→` in one link description, and `·`, `…`
+and `—` used as punctuation are not emojis and were not changed. The close
+buttons have `aria-label="Close"`.
+
+- Cons: `×` is still a symbol-only button for sighted users. It is the
+  conventional close control, so it was kept.
+
+### How to check it
+
+`npx vite build` passed. In the browser:
+
+1. `http://localhost:5175/` shows "Healthy", "Unhealthy" or "Pending" on each
+   tile with no emoji.
+2. `http://localhost:5175/tests` shows a button labelled "Run".

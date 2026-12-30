@@ -490,7 +490,7 @@ export default function TestsPage() {
                       disabled={!t.isEnabled || runNowMutation.isPending}
                       title="Run test now"
                     >
-                      ▶ Run
+                      Run
                     </button>
                     <button
                       className="btn-secondary"
