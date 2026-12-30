@@ -360,6 +360,14 @@ only a label.
   still need a stated rule.
 - Follow-up: results are stored as UTC and shown in the browser's local time.
   The cron builder push should repeat the UTC note next to its time picker.
+- **Updated in push 9 (D59).** Storage and scheduling stay in UTC, and that
+  part of this decision is unchanged. What changed is entry. This decision
+  rejected converting local time to UTC in the form, because users in
+  different time zones would enter and read the same schedule differently.
+  That objection was about the browser's time zone. The cron builder offers
+  entry in one fixed zone, BC time (UTC-7), which is the same for every user,
+  so the objection does not apply to it. The browser's time zone is still
+  never used.
 
 #### D18. Targeted fix now, full cron builder later
 
@@ -1125,3 +1133,227 @@ With the API running, watch its console and use the tests page:
 2. Edit it and change only the name or the schedule. No policy line is logged.
 3. Edit it and change the host or the port. The policy line is logged again.
 4. Disable, enable and delete it. No policy line is logged.
+
+---
+
+## Push 9: cron schedule builder
+
+**Commit**: `feat(003): cron schedule builder with BC time and UTC entry`
+
+### What was built
+
+| File | Change |
+|------|--------|
+| `src/HNW.WebClient/src/utils/cronSchedule.js` | New. All schedule logic as pure functions: build, parse, convert between BC time and UTC, describe, validate, and decide what to save. |
+| `src/HNW.WebClient/src/utils/cronSchedule.test.js` | New. 114 Vitest unit tests. |
+| `src/HNW.WebClient/src/components/CronBuilder.jsx` | New. The form control. It only draws controls and calls the functions above. |
+| `src/HNW.WebClient/src/pages/TestsPage.jsx` | Uses the new component. The preset list and the raw cron text box are gone. |
+| `src/HNW.WebClient/src/index.css` | Styles for the builder. |
+| `src/HNW.WebClient/package.json`, `package-lock.json` | Added Vitest 3.2.7 as a dev dependency and an `npm test` script. |
+
+What the user sees:
+
+- **How often**: every N minutes or hours, daily, or weekly.
+- **Interval menu**: 5, 6, 10, 12, 15, 20, 30 or 60 minutes, or 2, 3, 4, 6 or
+  12 hours.
+- **Daily and weekly**: a switch for the entry zone, "BC time (UTC-7)" or
+  "UTC", with BC time selected first. A 24-hour time. Day checkboxes for
+  weekly.
+- **Summary**: always the schedule in BC time, the schedule in UTC, and the
+  UTC cron expression that will be saved. A note appears when the day of the
+  week differs between the two zones.
+- **No text box for cron.** This closes the gap recorded in D18.
+
+### Why it was built this way
+
+FR-003-08 asks for a builder so that a schedule is always valid and nobody
+types cron syntax. The layout and the handling of two edge cases were agreed
+before any code was written: a saved schedule the menus cannot represent,
+and a time that falls on a different day in UTC.
+
+### Decisions
+
+#### D59. Times can be entered in BC time or UTC. Storage and scheduling stay UTC
+
+This updates D17. The switch defaults to BC time. Whatever the entry mode,
+the builder converts to UTC before it reports the expression, so the API,
+the database and the feature 004 scheduler only ever see UTC.
+
+- Pros: a BC user enters "Monday 18:00" and does no arithmetic. Every user
+  sees and enters the same BC time, because the offset is fixed and is not
+  taken from the browser.
+- Cons: the offset is a constant, `BC_UTC_OFFSET_MINUTES = -7 * 60`, in one
+  place. If BC ever changes its clock rule, that constant is wrong until
+  someone edits it. A user outside BC still has to think in BC time or UTC.
+- Rejected, UTC entry only with a local preview: correct, but the user has to
+  pick "Tuesday 01:00" to get "Monday 18:00".
+- Rejected, use the browser's time zone: the reason D17 gave still holds. Two
+  users in different zones would enter and read the same schedule
+  differently.
+
+#### D60. When the conversion crosses midnight, the ticked days move too
+
+BC time is 7 hours behind UTC. From 17:00 BC time onward, the UTC time is on
+the next day. Monday 18:00 BC time is saved as `0 1 * * 2`, Tuesday 01:00
+UTC.
+
+- Pros: the saved expression means exactly the moments the user chose.
+- Cons: the stored day differs from the day the user ticked, which can
+  confuse someone reading the database or the tests table. The summary always
+  shows both, and says so when the days differ.
+- Tested: Sunday to Monday, Saturday to Sunday (day 6 wraps to day 0), several
+  days at once, and the exact boundary at 17:00 BC time.
+- Rejected, convert only the time and leave the days: Monday 18:00 BC time
+  would run on Monday 01:00 UTC, which is Sunday evening in BC.
+
+#### D61. ADDITION TO THE SPEC: hour intervals of 2, 3, 4, 6 and 12 hours
+
+FR-003-08 lists every N minutes, daily and weekly. The page that existed
+before had an "Every 6 hours" preset.
+
+- Pros: a common schedule stays available. A test saved as `0 */6 * * *`
+  opens in the menus.
+- Cons: an option the spec does not list. Hour intervals are anchored to
+  midnight UTC, so "every 6 hours" runs at 17:00, 23:00, 05:00 and 11:00 BC
+  time. The summary lists the run times in both zones.
+- The five values are divisors of 24, so the runs are evenly spaced across
+  midnight.
+- Rejected, follow the spec exactly: `0 */6 * * *` would show as a custom
+  schedule that cannot be edited.
+
+#### D62. Minute intervals are the divisors of 60, from 5 up
+
+The menu offers 5, 6, 10, 12, 15, 20, 30 and 60.
+
+- Pros: a divisor of 60 gives evenly spaced runs across the hour boundary. A
+  value such as 7 does not: minute 56 to minute 0 is 4 minutes, which the API
+  rejects (D10). 5 is the API's minimum.
+- Cons: 6 and 12 are unusual choices that make the menu longer.
+- A unit test computes the divisors and compares them with the list.
+
+#### D63. A saved schedule the menus cannot represent is kept, not converted
+
+Examples: `0 8-17 * * 1-5`, or anything created through the API. The builder
+shows the expression read-only with one button, "Replace with a new
+schedule".
+
+- Pros: nothing is lost or silently rewritten. Editing the name or port of
+  such a test cannot change its schedule, because the builder never reports
+  a new expression unless the user presses the button.
+- Cons: a custom schedule cannot be adjusted, only kept or replaced. After
+  "Replace", the only way back is to cancel the form.
+- Rejected, a text box for custom schedules: section 8 of the coding
+  standards says users never type cron.
+- Rejected, convert to the nearest schedule the menus can show: it would
+  change when the test runs without the user asking.
+
+#### D64. The saved expression is sent unchanged unless the schedule really changes
+
+A review finding, made before the form was built. The menus can show some
+expressions that the builder would write differently: `0 9 * * 1-5` (rebuilt
+as `1,2,3,4,5`), `0 9 * * 7` (rebuilt as `0`), `*/60 * * * *` (rebuilt as
+`0 * * * *`). If the form always sent the rebuilt text, renaming such a test
+would change its cron expression, and the API would reschedule the job for
+no reason (D44).
+
+- Rule: one pure function, `expressionToSave(savedExpression, schedule)`,
+  compares the meaning of the form's schedule with the saved one. If they
+  are the same, it returns the saved text exactly. Otherwise it returns the
+  newly built expression.
+- Pros: a rename never touches the schedule. The rule compares meaning, not
+  "did the user click something", so a change that is undone also returns
+  the saved text.
+- Cons: a non-standard spelling stays in the database until someone really
+  changes the schedule.
+- Tested with `1-5`, `7` and `*/60`, in both entry modes, plus a real change
+  and an undone change.
+- Rejected, a "dirty" flag set on any interaction: switching the entry mode
+  or ticking and unticking a day would count as a change.
+
+#### D65. A weekly schedule with no days ticked cannot be saved
+
+- The builder shows "Tick at least one day." as soon as the last day is
+  unticked, and reports no expression. The form refuses to save while that
+  message is showing.
+- Pros: an impossible schedule never reaches the API.
+- Rejected, stop the user unticking the last day: a checkbox that refuses to
+  untick feels broken.
+- Rejected, disable the Save button: a disabled button does not say why.
+
+#### D66. The logic is in a module of pure functions, and the component only draws
+
+- Pros: the rules that matter (day shift, round trip, what to save) are
+  tested without a browser or React. The component has almost no logic left
+  to get wrong.
+- Cons: two files to read. The component itself has no automated test. It
+  was rendered once in a temporary test to confirm it draws each state, and
+  it needs a manual check in the browser.
+- Rejected, React Testing Library tests for the component: three more dev
+  dependencies (a DOM emulator and two test libraries) for a thin layer.
+
+#### D67. The builder keeps its schedule in UTC internally
+
+The entry mode is a view. Switching it never changes the schedule and never
+reports a new expression.
+
+- Pros: one source of truth. A test checks that converting to BC time and
+  back returns the same schedule for every expression the builder can make.
+- Cons: every change converts shown-zone values to UTC and back.
+
+#### D68. The cron expression is visible in the summary, read-only
+
+The spec's success criterion mentions a hidden field.
+
+- Pros: the user and a reviewer can see exactly what will be saved, in UTC.
+- Cons: cron syntax is on screen for users who do not know it. The two
+  plain-language lines above it carry the meaning.
+
+#### D69. The time is two 24-hour menus, not a native time input
+
+- Pros: a native time input shows AM and PM in many browsers, which is easy
+  to misread next to UTC. Two menus look the same everywhere.
+- Cons: two clicks, and no keyboard typing of a time.
+
+#### D70. Vitest 3.2.7 for front-end unit tests
+
+The web client had no test runner. `npm test` now runs `vitest run`.
+
+- Why Vitest: it reads the existing `vite.config.js`, so there is no second
+  build configuration.
+- Why 3.2.7: it supports Vite 5, 6 and 7 and uses the project's own Vite
+  6.4.1. Vitest 4.1.12 also supports Vite 6, but `npm install` crashed while
+  resolving its peer dependencies with npm 10.9.9, and only worked with
+  `--legacy-peer-deps`, which can produce a lock file that `npm ci` rejects.
+  Vitest 5.1.2 needs Vite 6.4 or later and Node 22.12 or later, which is
+  tighter than the project's `"vite": "^6.0.0"`.
+- Verified: after the lock file was updated, a clean `npm ci`, `npm test`
+  and `npm run build` all passed.
+- Cons: Vitest 3 is two major versions behind the newest release.
+- **CI does not run these tests.** `build-and-test.yml` runs `npm ci` and
+  `npm run build` for the front end, and nothing else. No workflow file was
+  changed. To run them in CI, someone with access to the workflows would add
+  a step that runs `npm test` in `src/HNW.WebClient`. Until then they run
+  only when a developer runs `npm test`.
+
+### How to check it
+
+```powershell
+cd src\HNW.WebClient
+npm ci
+npm test
+npm run build
+```
+
+Expect 114 tests. Then in the browser, on the tests page:
+
+1. Add a test. The schedule opens on "Every 15 minutes".
+2. Choose Weekly, tick only Monday, set 18:00 in BC time. The summary shows
+   "Monday at 18:00", "Tuesday at 01:00", the day note, and `0 1 * * 2`.
+3. Switch to UTC entry. The ticked day becomes Tuesday and the time 01:00.
+   The summary does not change.
+4. Untick every day. "Tick at least one day." appears and Save does nothing.
+5. Save a valid weekly test, reopen it, change only its name and save. The
+   API log shows no reschedule line.
+6. With a REST client, `PUT` a test with `"cronExpression": "0 8-17 * * 1-5"`.
+   Open it in the form: the custom schedule notice appears. Rename it and
+   save. The expression is unchanged.

@@ -15,6 +15,7 @@
  * Modified December 2026 by Bilal Suboor with Claude (feature 003):
  * the form and table now match the API contract (destination, latestResult,
  * 5-field cron, optional port) and show validation errors from the API.
+ * The schedule is built with the CronBuilder component (FR-003-08).
  */
 
 import { useState } from "react";
@@ -28,6 +29,7 @@ import {
   runNetworkTestNow,
   getTestResults,
 } from "../api/networkTestsApi";
+import CronBuilder from "../components/CronBuilder.jsx";
 
 // ── Constants ──────────────────────────────────────────────────────────────
 
@@ -44,21 +46,6 @@ const SERVICE_TYPES = [
   { value: "FileService",     label: "File Service",       defaultPort: 445  },
   { value: "KubernetesApi",   label: "Kubernetes API",     defaultPort: 6443 },
   { value: "CustomTcp",       label: "Custom TCP",         defaultPort: null },
-];
-
-/**
- * Common cron presets for the builder.
- * Standard 5-field cron: minute hour day-of-month month day-of-week.
- * The API rejects 6-field Quartz expressions and anything under 5 minutes apart.
- */
-const CRON_PRESETS = [
-  { label: "Every 5 minutes",  value: "*/5 * * * *" },
-  { label: "Every 15 minutes", value: "*/15 * * * *" },
-  { label: "Every 30 minutes", value: "*/30 * * * *" },
-  { label: "Every hour",       value: "0 * * * *" },
-  { label: "Every 6 hours",    value: "0 */6 * * *" },
-  { label: "Daily at midnight",value: "0 0 * * *" },
-  { label: "Custom",           value: "custom" },
 ];
 
 /** Form state. Field names match the API request (CreateNetworkTestRequest). */
@@ -88,46 +75,6 @@ const apiErrorMessage = (error) => {
 
 // ── Sub-components ──────────────────────────────────────────────────────────
 
-function CronBuilder({ value, onChange }) {
-  const [preset, setPreset] = useState(() => {
-    const match = CRON_PRESETS.find((p) => p.value === value);
-    return match ? match.value : "custom";
-  });
-
-  const handlePreset = (e) => {
-    const selected = e.target.value;
-    setPreset(selected);
-    if (selected !== "custom") onChange(selected);
-  };
-
-  return (
-    <div>
-      <div className="hnw-form-group">
-        <label htmlFor="cron-preset">Schedule preset</label>
-        <select id="cron-preset" value={preset} onChange={handlePreset}>
-          {CRON_PRESETS.map((p) => (
-            <option key={p.value} value={p.value}>{p.label}</option>
-          ))}
-        </select>
-      </div>
-      <div className="hnw-form-group">
-        <label htmlFor="cron-expression">Cron expression (5 fields)</label>
-        <input
-          id="cron-expression"
-          type="text"
-          value={value}
-          onChange={(e) => { setPreset("custom"); onChange(e.target.value); }}
-          placeholder="*/15 * * * *"
-        />
-        <p className="hnw-form-hint">
-          Format: <code>minute hour day-of-month month day-of-week</code>.
-          Runs must be at least 5 minutes apart. Times are in UTC.
-        </p>
-      </div>
-    </div>
-  );
-}
-
 function TestFormModal({ test, onClose, onSaved }) {
   const isEdit = Boolean(test?.id);
   const [form, setForm] = useState(() =>
@@ -143,6 +90,9 @@ function TestFormModal({ test, onClose, onSaved }) {
       : { ...EMPTY_FORM }
   );
   const [errors, setErrors] = useState({});
+  // message from the schedule builder while the schedule cannot be saved
+  // (for example weekly with no days ticked); null when the schedule is fine
+  const [scheduleError, setScheduleError] = useState(null);
 
   const queryClient = useQueryClient();
   const mutation = useMutation({
@@ -188,10 +138,9 @@ function TestFormModal({ test, onClose, onSaved }) {
     } else if (!Number.isInteger(port) || port < 1 || port > 65535) {
       errs.port = "Port must be 1–65535";
     }
-    if (form.cronExpression.trim().split(/\s+/).length !== 5)
-      errs.cronExpression = "Cron expression must have 5 fields";
     setErrors(errs);
-    return Object.keys(errs).length === 0;
+    // the schedule builder shows its own message, so it only needs to block the save
+    return Object.keys(errs).length === 0 && scheduleError === null;
   };
 
   const handleSubmit = (e) => {
@@ -273,11 +222,12 @@ function TestFormModal({ test, onClose, onSaved }) {
 
             <CronBuilder
               value={form.cronExpression}
-              onChange={(v) => setField("cronExpression", v)}
+              onChange={(expression, error) => {
+                setScheduleError(error);
+                // keep the last valid expression while the schedule is incomplete
+                if (expression) setField("cronExpression", expression);
+              }}
             />
-            {errors.cronExpression && (
-              <p className="hnw-form-error">{errors.cronExpression}</p>
-            )}
 
             {/* A new test is always created enabled, so the switch only shows when editing */}
             {isEdit && (

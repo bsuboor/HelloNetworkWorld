@@ -470,3 +470,76 @@ body {
 .flex-gap { gap: 12px; }
 .items-center { align-items: center; }
 .justify-between { justify-content: space-between; }
+
+/* ── Cron schedule builder (feature 003, components/CronBuilder.jsx) ──────── */
+.hnw-cron {
+  border: 1px solid #d6d6d6;
+  border-radius: 4px;
+  padding: 12px 16px 16px;
+  margin: 0 0 20px;
+}
+
+.hnw-cron__legend {
+  font-weight: 600;
+  padding: 0 6px;
+  color: #313132;
+}
+
+.hnw-cron__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-bottom: 12px;
+}
+
+.hnw-cron__label {
+  font-weight: 600;
+  color: #313132;
+}
+
+.hnw-cron__choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 400;
+}
+
+.hnw-cron select {
+  padding: 6px 10px;
+  border: 2px solid #606060;
+  border-radius: 4px;
+  font-size: 1rem;
+  font-family: inherit;
+  color: #313132;
+  background: #fff;
+}
+
+.hnw-cron select:focus {
+  outline: none;
+  border-color: #003366;
+  box-shadow: 0 0 0 3px rgba(0, 51, 102, 0.2);
+}
+
+.hnw-cron .hnw-alert,
+.hnw-cron .hnw-form-error {
+  margin-bottom: 12px;
+}
+
+.hnw-cron__summary {
+  background: #f2f2f2;
+  border-left: 4px solid #003366;
+  padding: 10px 12px;
+  font-size: 0.9375rem;
+}
+
+.hnw-cron__note {
+  color: #7d5900;
+  margin-top: 4px;
+}
+
+.hnw-cron__cron {
+  color: #6b6b6b;
+  font-size: 0.875rem;
+  margin-top: 6px;
+}
