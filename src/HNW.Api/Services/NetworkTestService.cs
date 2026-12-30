@@ -8,6 +8,9 @@
  * All database access via ApplicationDbContext + EF Core.
  * Implements: 003-network-test-config (WP02)
  * AI-assisted: service implementation; reviewed and directed by Ryan Loiselle.
+ *
+ * Modified December 2026 by Bilal Suboor with Claude (feature 003):
+ * soft delete, request validation, default port resolution.
  */
 
 using HNW.Api.Infrastructure;
@@ -44,29 +47,24 @@ public class NetworkTestService(ApplicationDbContext db) : INetworkTestService
     // returns a single definition by id; throws NotFoundException if not found
     public async Task<NetworkTestDefinitionDto> GetByIdAsync(Guid id, CancellationToken ct = default)
     {
-        var def = await db.NetworkTestDefinitions.FindAsync([id], ct)
-            ?? throw new NotFoundException($"NetworkTestDefinition {id} not found.");
-
-        var last = await db.NetworkTestResults
-            .Where(r => r.NetworkTestDefinitionId == id)
-            .OrderByDescending(r => r.ExecutedAt)
-            .FirstOrDefaultAsync(ct);
-
-        return ToDto(def, last);
+        var def = await FindOrThrowAsync(id, ct);
+        return ToDto(def, await GetLatestResultAsync(id, ct));
     }
 
     // ── MUTATIONS ────────────────────────────────────────────────────────────
 
-    // creates a new definition; returns the created DTO
+    // creates a new definition; returns the created DTO; throws BadRequestException when invalid
     public async Task<NetworkTestDefinitionDto> CreateAsync(CreateNetworkTestRequest request, CancellationToken ct = default)
     {
+        EnsureValid(request.Name, request.Destination, request.Port, request.ServiceType, request.CronExpression);
+
         var def = new NetworkTestDefinition
         {
-            Name           = request.Name,
-            Destination    = request.Destination,
-            Port           = request.Port,
+            Name           = request.Name.Trim(),
+            Destination    = request.Destination.Trim(),
+            Port           = NetworkTestValidator.ResolvePort(request.ServiceType, request.Port),
             ServiceType    = request.ServiceType,
-            CronExpression = request.CronExpression,
+            CronExpression = CronSchedule.Normalise(request.CronExpression),
             IsEnabled      = true,
             CreatedAt      = DateTimeOffset.UtcNow,
             UpdatedAt      = DateTimeOffset.UtcNow,
@@ -77,30 +75,29 @@ public class NetworkTestService(ApplicationDbContext db) : INetworkTestService
         return ToDto(def, null);
     }
 
-    // updates a definition; returns updated DTO; throws NotFoundException
+    // updates a definition; returns updated DTO; throws NotFoundException or BadRequestException
     public async Task<NetworkTestDefinitionDto> UpdateAsync(
         Guid id, UpdateNetworkTestRequest request, CancellationToken ct = default)
     {
-        var def = await db.NetworkTestDefinitions.FindAsync([id], ct)
-            ?? throw new NotFoundException($"NetworkTestDefinition {id} not found.");
+        var def = await FindOrThrowAsync(id, ct);
+        EnsureValid(request.Name, request.Destination, request.Port, request.ServiceType, request.CronExpression);
 
-        def.Name           = request.Name;
-        def.Destination    = request.Destination;
-        def.Port           = request.Port;
+        def.Name           = request.Name.Trim();
+        def.Destination    = request.Destination.Trim();
+        def.Port           = NetworkTestValidator.ResolvePort(request.ServiceType, request.Port);
         def.ServiceType    = request.ServiceType;
-        def.CronExpression = request.CronExpression;
+        def.CronExpression = CronSchedule.Normalise(request.CronExpression);
         def.IsEnabled      = request.IsEnabled;
         def.UpdatedAt      = DateTimeOffset.UtcNow;
 
         await db.SaveChangesAsync(ct);
-        return ToDto(def, null);
+        return ToDto(def, await GetLatestResultAsync(id, ct));
     }
 
     // soft-deletes a definition; throws NotFoundException
     public async Task DeleteAsync(Guid id, CancellationToken ct = default)
     {
-        var def = await db.NetworkTestDefinitions.FindAsync([id], ct)
-            ?? throw new NotFoundException($"NetworkTestDefinition {id} not found.");
+        var def = await FindOrThrowAsync(id, ct);
 
         // Soft delete: the row and its result history stay in the database.
         // IsEnabled is also cleared so a deleted test can never be scheduled,
@@ -115,13 +112,39 @@ public class NetworkTestService(ApplicationDbContext db) : INetworkTestService
     // toggles IsEnabled and returns updated DTO; throws NotFoundException
     public async Task<NetworkTestDefinitionDto> ToggleAsync(Guid id, CancellationToken ct = default)
     {
-        var def = await db.NetworkTestDefinitions.FindAsync([id], ct)
-            ?? throw new NotFoundException($"NetworkTestDefinition {id} not found.");
+        var def = await FindOrThrowAsync(id, ct);
 
         def.IsEnabled = !def.IsEnabled;
         def.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
-        return ToDto(def, null);
+        return ToDto(def, await GetLatestResultAsync(id, ct));
+    }
+
+    // ── LOOKUP HELPERS ───────────────────────────────────────────────────────
+
+    // loads a live (not soft-deleted) definition for update; throws NotFoundException.
+    // A LINQ query is used instead of FindAsync so the global query filter always applies.
+    private async Task<NetworkTestDefinition> FindOrThrowAsync(Guid id, CancellationToken ct) =>
+        await db.NetworkTestDefinitions.FirstOrDefaultAsync(d => d.Id == id, ct)
+            ?? throw new NotFoundException($"NetworkTestDefinition {id} not found.");
+
+    // returns the most recent result for a definition, or null when it has never run
+    private async Task<NetworkTestResult?> GetLatestResultAsync(Guid id, CancellationToken ct) =>
+        await db.NetworkTestResults
+            .AsNoTracking()
+            .Where(r => r.NetworkTestDefinitionId == id)
+            .OrderByDescending(r => r.ExecutedAt)
+            .FirstOrDefaultAsync(ct);
+
+    // ── VALIDATION HELPERS ───────────────────────────────────────────────────
+
+    // throws BadRequestException (400) listing every rule the request breaks
+    private static void EnsureValid(
+        string? name, string? destination, int? port, NetworkServiceType serviceType, string? cronExpression)
+    {
+        var errors = NetworkTestValidator.Validate(name, destination, port, serviceType, cronExpression);
+        if (errors.Count > 0)
+            throw new BadRequestException(string.Join(" ", errors));
     }
 
     // ── MAPPING HELPERS ──────────────────────────────────────────────────────

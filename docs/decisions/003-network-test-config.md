@@ -122,3 +122,173 @@ With the API running:
 3. `GET /api/network-tests/{id}` returns 404.
 4. In MariaDB, `SELECT Id, IsDeleted, DeletedAt FROM NetworkTestDefinitions;`
    still shows the row, with `IsDeleted = 1`.
+
+---
+
+## Push 2: request validation and default ports
+
+**Commit**: `feat(003): validate network test requests and resolve default ports`
+
+### What was built
+
+| File | Change |
+|------|--------|
+| `src/HNW.Api/Services/CronSchedule.cs` | New. Checks a 5-field cron expression and the 5-minute minimum interval. |
+| `src/HNW.Api/Services/NetworkTestValidator.cs` | New. Destination, port and name rules, plus the default port table. |
+| `src/HNW.Api/Services/NetworkTestService.cs` | `CreateAsync` and `UpdateAsync` validate first, trim text, and fill in the default port. All lookups go through one helper. |
+| `tests/HNW.Api.Tests/` | New xUnit project with tests for both classes. |
+| `HNW.sln` | Added the test project. |
+
+Behaviour:
+
+- An invalid request returns `400` with an RFC 7807 `ProblemDetails` body. The
+  `detail` field lists every broken rule.
+- `POST` with `"port": null` and a type that has a default (for example
+  `OidcProvider`) stores the default port (443).
+- `TcpPort`, `CustomTcp` and `DatabaseServer` have no default. A request
+  without a port is rejected.
+
+### Why it was built this way
+
+The service stored whatever it was given. The spec needs server-side checks
+for the destination (NFR-003-01), the port (NFR-003-02) and the schedule
+(FR-003-09, NFR-003-03). The rules are pure functions with no database or
+network use, so they live in two static classes that can be unit tested
+without starting the API.
+
+### Decisions
+
+#### D7. Validation is a plain class called from the service
+
+The work package allowed "FluentValidation or DataAnnotations". Neither was
+used.
+
+- Pros: no new package. Rules that involve two fields (port is required only
+  for some service types) are simple `if` statements. Errors flow through the
+  existing `BadRequestException` and `GlobalExceptionHandler`, so the response
+  format matches every other error in the API.
+- Cons: validation is not visible in Swagger the way attributes are. The
+  service must remember to call it.
+- Rejected, DataAnnotations attributes: cross-field rules need
+  `IValidatableObject`, and the framework would return its own
+  `ValidationProblemDetails` shape, which differs from the handler's shape.
+- Rejected, FluentValidation: a new dependency for five rules, and its
+  automatic ASP.NET integration package is deprecated.
+
+#### D8. The cron check is custom code, with a limited syntax
+
+Each field may use `*`, `*/N`, a number, a range `A-B`, a stepped range
+`A-B/N`, or a comma list of those. Names such as `MON` or `JAN` are rejected.
+
+- Pros: the UI only ever produces this subset. The parser is about 60 lines
+  and every branch is unit tested. It gives a specific message per field.
+- Cons: a valid cron expression that uses names is rejected. Custom parsers
+  can have bugs that a mature library would not.
+- Rejected, Quartz `CronExpression.IsValidExpression`: Quartz uses a 6 or 7
+  field format with different day-of-week numbers, so the 5-field input would
+  have to be converted before it could be checked. It also cannot answer "how
+  far apart are the runs".
+- Rejected, a library such as Cronos or NCrontab: a new dependency, and the
+  interval check would still be custom.
+
+#### D9. 6-field Quartz expressions are rejected outright
+
+The existing React page sent 6-field expressions such as `0 */5 * * * ?`. The
+spec (NFR-003-03) and the data model say "5-part standard cron; no seconds".
+The spec was followed. The React page is fixed in a later push.
+
+- Pros: one stored format. The database never mixes two formats.
+- Cons: the old page cannot create tests until the later push lands.
+
+#### D10. The interval check is conservative
+
+It expands the minute and hour fields into sets and measures the smallest gap
+between runs, including the gap across an hour boundary.
+
+- Pros: it is exact for the minute and hour fields and never lets a schedule
+  through that runs under 5 minutes apart.
+- Cons: `*/7 * * * *` is rejected, because minute 56 to minute 0 is 4 minutes.
+  That is correct by the rule but may surprise someone.
+- Rejected, compare only the `*/N` step: `0,3 * * * *` has no step and would
+  slip through.
+- Rejected, ask a scheduler for the next 100 run times and measure them:
+  needs a scheduler library in the validation path, and sampling is not proof.
+
+#### D11. A schedule cannot restrict both day-of-month and day-of-week
+
+Quartz.NET (feature 004) does not support both at once. Rejecting it here
+means every stored expression can be scheduled.
+
+- Cons: standard cron allows it. That case is rare.
+
+#### D12. Destination rules
+
+- IPv4 must be a strict dotted quad. `IPAddress.TryParse` was not used alone
+  because it accepts `1` and `1.2`.
+- IPv6 is checked with `IPAddress.TryParse`. Brackets and zone ids are
+  rejected.
+- A host name follows RFC 1123. A single label such as `mariadb` is allowed
+  because in-cluster service names are valid targets.
+- A scheme, a port or a path in the destination is rejected.
+- The label pattern is anchored with `\z`. In .NET, `$` also matches before a
+  trailing newline, so `abc\n.com` would have passed. This was found in
+  review before the commit, and a test now covers it.
+- Rejected, allow a full URL: the stored value would then carry its own port
+  and scheme, which conflicts with the `Port` and `ServiceType` columns.
+- Not done: blocking loopback or link-local addresses. The API has no
+  authentication until feature 006, so anyone who can reach it can make the
+  server probe an address of their choice. This is the purpose of the tool,
+  but it should be reviewed when authentication is added.
+
+#### D13. `DatabaseServer` requires a port
+
+NFR-003-02 names only `TcpPort` and `CustomTcp` as requiring a port. The
+default port table in the same spec lists `DatabaseServer` as "user
+supplied". The table was followed, because there is no single correct
+database port to fall back on.
+
+#### D14. All errors are returned together in `detail`
+
+- Pros: the user can fix everything in one attempt.
+- Cons: `detail` is one string, so a client cannot map an error to a field.
+- Rejected, an `errors` object keyed by field: `GlobalExceptionHandler` would
+  need to change, and that file is shared by every feature.
+
+#### D15. The test project lives in `tests/`, and uses xUnit
+
+- Pros: `Containerfile.api` restores and publishes only
+  `src/HNW.Api/HNW.Api.csproj` and copies only `src/HNW.Api` and
+  `src/HNW.Data`. It never touches `HNW.sln`, so a new project in the solution
+  cannot break the container build. CI already runs `dotnet test HNW.sln`, so
+  the tests run on every pull request with no workflow change.
+- Cons: the coding standards layout shows only `src/`. This adds a top-level
+  folder.
+- Rejected, `src/HNW.Api.Tests`: `build-and-push.yml` triggers on `src/**`, so
+  a test-only change would start an image build.
+- Rejected, NUnit or MSTest: no project convention existed. xUnit is the most
+  common choice for ASP.NET Core.
+
+#### D16. Lookups use a LINQ query, not `FindAsync`
+
+`FindAsync` returns an entity that is already tracked without running a query,
+so it can skip the soft delete filter. One helper, `FindOrThrowAsync`, now
+does every lookup with `FirstOrDefaultAsync`.
+
+- Cons: `FindAsync` can avoid a database round trip. That saving does not
+  matter here.
+
+### How to check it
+
+```powershell
+dotnet build HNW.sln
+dotnet test HNW.sln
+```
+
+With the API running:
+
+1. `POST /api/network-tests` with `"destination": "https://example.com"`
+   returns 400.
+2. `POST /api/network-tests` with `"cronExpression": "* * * * *"` returns 400
+   and the detail says the schedule is too frequent.
+3. `POST /api/network-tests` with `"serviceType": "OidcProvider"` and no port
+   returns 201 with `"port": 443`.
