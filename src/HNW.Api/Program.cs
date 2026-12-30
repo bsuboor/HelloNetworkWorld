@@ -79,6 +79,8 @@ builder.Services.AddScoped<IReferenceLinkService, ReferenceLinkService>();
 builder.Services.AddScoped<NetworkTestSeeder>();
 // Scheduler hook: a do-nothing implementation until feature 004 replaces it with Quartz.NET
 builder.Services.AddSingleton<INetworkTestSchedulerService, NoOpNetworkTestSchedulerService>();
+// Network policy hook: a do-nothing implementation until feature 007 replaces it
+builder.Services.AddSingleton<INetworkPolicyService, NoOpNetworkPolicyService>();
 // Probe services registered in feature 004
 
 // ── HTTP Pipeline ─────────────────────────────────────────────────────────────

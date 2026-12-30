@@ -11,7 +11,7 @@
  *
  * Modified December 2026 by Bilal Suboor with Claude (feature 003):
  * soft delete, request validation, default port resolution, paged list,
- * scheduler hook calls.
+ * scheduler hook calls, network policy hook calls.
  */
 
 using HNW.Api.DTOs;
@@ -25,6 +25,7 @@ namespace HNW.Api.Services;
 public class NetworkTestService(
     ApplicationDbContext db,
     INetworkTestSchedulerService scheduler,
+    INetworkPolicyService networkPolicy,
     ILogger<NetworkTestService> logger) : INetworkTestService
 {
     // ── CONSTANTS ────────────────────────────────────────────────────────────
@@ -101,6 +102,9 @@ public class NetworkTestService(
         await NotifySchedulerAsync(def.Id, "schedule",
             () => scheduler.ScheduleAsync(def.Id, def.CronExpression, CancellationToken.None));
 
+        // a new test has a new egress target, so ask for a policy check (FR-003-10)
+        await RequestPolicyCheckAsync(def.Id);
+
         return ToDto(def, null);
     }
 
@@ -115,6 +119,12 @@ public class NetworkTestService(
         var wasEnabled   = def.IsEnabled;
         var previousCron = def.CronExpression;
 
+        // remember the egress target: where the test connects, on which port,
+        // and with which protocol (the protocol follows from the service type)
+        var previousDestination = def.Destination;
+        var previousPort        = def.Port;
+        var previousServiceType = def.ServiceType;
+
         def.Name           = request.Name.Trim();
         def.Destination    = request.Destination.Trim();
         def.Port           = NetworkTestValidator.ResolvePort(request.ServiceType, request.Port);
@@ -122,6 +132,21 @@ public class NetworkTestService(
         def.CronExpression = CronSchedule.Normalise(request.CronExpression);
         def.IsEnabled      = request.IsEnabled;
         def.UpdatedAt      = DateTimeOffset.UtcNow;
+
+        // Host names are not case sensitive, so a change of letter case alone
+        // is not a new target.
+        var egressTargetChanged =
+            !string.Equals(def.Destination, previousDestination, StringComparison.OrdinalIgnoreCase)
+            || def.Port != previousPort
+            || def.ServiceType != previousServiceType;
+
+        // The stored policy status described the old target. It says nothing
+        // about the new one, so it goes back to Unknown until a check runs.
+        if (egressTargetChanged)
+        {
+            def.PolicyStatus = NetworkPolicyStatus.Unknown;
+            def.PolicyPrUrl  = null;
+        }
 
         await db.SaveChangesAsync(ct);
 
@@ -139,6 +164,10 @@ public class NetworkTestService(
             await NotifySchedulerAsync(def.Id, "reschedule",
                 () => scheduler.RescheduleAsync(def.Id, def.CronExpression, CancellationToken.None));
         }
+
+        // a new egress target needs a new policy check (FR-003-10)
+        if (egressTargetChanged)
+            await RequestPolicyCheckAsync(def.Id);
 
         return ToDto(def, await GetLatestResultAsync(id, ct));
     }
@@ -221,6 +250,27 @@ public class NetworkTestService(
                 "Scheduler could not {Action} network test {DefinitionId}. The change is saved " +
                 "and will be applied the next time the scheduler loads all tests.",
                 action, definitionId);
+        }
+    }
+
+    // ── NETWORK POLICY HOOK ──────────────────────────────────────────────────
+
+    // Asks the network policy service to check the saved test (FR-003-10).
+    // Same rules as the scheduler hook: it runs after the save, it is called
+    // with CancellationToken.None, and a failure is logged and not returned.
+    // The test then simply keeps PolicyStatus = Unknown.
+    private async Task RequestPolicyCheckAsync(Guid definitionId)
+    {
+        try
+        {
+            await networkPolicy.RequestPolicyCheckAsync(definitionId, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex,
+                "Network policy check could not be requested for network test {DefinitionId}. " +
+                "The test is saved and its PolicyStatus stays Unknown.",
+                definitionId);
         }
     }
 

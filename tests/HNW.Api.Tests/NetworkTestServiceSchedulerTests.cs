@@ -65,7 +65,10 @@ public class NetworkTestServiceSchedulerTests
             .Options);
 
     private static NetworkTestService NewService(ApplicationDbContext db, INetworkTestSchedulerService scheduler) =>
-        new(db, scheduler, NullLogger<NetworkTestService>.Instance);
+        new(db,
+            scheduler,
+            new NoOpNetworkPolicyService(NullLogger<NoOpNetworkPolicyService>.Instance),
+            NullLogger<NetworkTestService>.Instance);
 
     private static CreateNetworkTestRequest CreateRequest(string cron = Cron15) =>
         new("Test", "example.com", 443, NetworkServiceType.HttpEndpoint, cron);

@@ -972,3 +972,156 @@ With the API running, watch its console and use the tests page:
 4. Click Disable. The log shows `unschedule test ...`.
 5. Click Enable. The log shows `schedule test ...`.
 6. Delete it. The log shows `unschedule test ...`.
+
+---
+
+## Push 8: network policy hook
+
+**Commit**: `feat(003): request a network policy check when a test's egress target changes`
+
+### What was built
+
+| File | Change |
+|------|--------|
+| `src/HNW.Api/Services/INetworkPolicyService.cs` | New interface with one method, `RequestPolicyCheckAsync(id)`. |
+| `src/HNW.Api/Services/NoOpNetworkPolicyService.cs` | New. Logs the request and changes nothing. |
+| `src/HNW.Api/Services/NetworkTestService.cs` | Calls the hook after create, and after an update that changes the egress target. Resets the stored policy status when the target changes. |
+| `src/HNW.Api/Program.cs` | Registers the no-op implementation. |
+| `tests/HNW.Api.Tests/NetworkTestServicePolicyTests.cs` | New tests with a recording fake. |
+| `tests/HNW.Api.Tests/NetworkTestServiceSchedulerTests.cs` | One helper updated for the new constructor parameter. |
+
+The **egress target** of a test is its destination, its port and its service
+type. The service type matters because it decides the protocol (TCP or UDP).
+
+| Change | Hook call | Stored policy status |
+|--------|-----------|----------------------|
+| Create | `RequestPolicyCheckAsync(id)` | `Unknown` |
+| Update that changes destination, port or service type | `RequestPolicyCheckAsync(id)` | reset to `Unknown`, PR URL cleared |
+| Update of name, schedule or enabled state only | none | unchanged |
+| Update that changes only the letter case of the destination | none | unchanged |
+| Toggle, delete | none | unchanged |
+
+Nothing is checked yet. Until feature 007, each call writes one log line and
+`PolicyStatus` stays `Unknown`.
+
+### Why it was built this way
+
+FR-003-10 says a save should trigger the network policy automation check.
+The check itself is feature 007, which is out of scope. As with the scheduler
+hook in push 7, feature 003 supplies the trigger and an interface, and
+feature 007 supplies the behaviour. The stub is deliberately tiny so that
+policy logic does not start growing inside feature 003.
+
+### Decisions
+
+#### D51. One interface, `INetworkPolicyService`, with a do-nothing stub
+
+The name comes from the feature 007 plan.
+
+- Pros: feature 007 replaces one registration in `Program.cs`. The trigger
+  rules are unit tested now.
+- Cons: the same extra indirection as D42.
+- Rejected, leave FR-003-10 for feature 007: the requirement belongs to 003.
+
+#### D52. The stub leaves `PolicyStatus` as `Unknown`
+
+- Pros: it matches FR-007-06, which says that without a GitHub token the
+  automation is skipped and the status is `Unknown`. The UI already shows
+  that value.
+- Rejected, set a new status such as `NotChecked`: the enum is shared with
+  feature 007 and should not be changed for a stub.
+
+#### D53. "Fire and forget" is the job of the implementation, not the caller
+
+The feature 003 plan says the check should be "fire and forget", and
+NFR-007-01 says it must not block the create response. `NetworkTestService`
+still awaits the hook. The rule is on the other side: the method must only
+queue the work and return.
+
+- Pros: no `Task.Run` in the service. A background task started from a
+  request would outlive the request's `DbContext`, which is disposed when the
+  request ends. That is a common source of "cannot access a disposed
+  context" errors.
+- Cons: the rule is a convention. A slow implementation would slow down
+  saves. The rule is written as a comment on the interface.
+- Rejected, `_ = Task.Run(...)` in the service: explained above. An
+  unobserved exception would also be lost.
+
+#### D54. The hook fires on create and on an update that changes the egress target
+
+FR-003-10 says "on save". The feature 003 plan and FR-007-01 say "on POST",
+meaning create only. This push follows FR-003-10.
+
+- Pros: a test whose destination or port changed needs a different egress
+  rule. Without a check on update, feature 007 would never learn about it.
+- Cons: it goes further than the two plans. Feature 007 must handle a check
+  request for a test that was checked before.
+- Rejected, create only: an edited destination would keep a policy status
+  that belongs to the old destination.
+- Rejected, every update: a rename or a schedule change does not affect
+  network access, and feature 007 would open or re-check for nothing.
+
+#### D55. A changed egress target resets `PolicyStatus` to `Unknown` and clears `PolicyPrUrl`
+
+- Pros: the stored status never describes a destination the test no longer
+  uses. `Covered` for the old host says nothing about the new one.
+- Cons: see the second note for feature 007 below.
+- Rejected, keep the old status until the new check finishes: the UI would
+  show `Covered` for a target that has not been checked.
+
+#### D56. A failed request is logged, not returned, and uses `CancellationToken.None`
+
+The same rules as the scheduler hook (D45, D47). The test is saved either
+way and keeps `PolicyStatus = Unknown`.
+
+#### D57. Toggle, delete and the seeder do not request a check
+
+- Toggle does not change where the test connects.
+- Delete could, in theory, ask feature 007 to remove an egress rule. Removing
+  access is a decision for a person, and FR-007 has no such requirement.
+- The seeder writes directly to the database (D39). `CODING_STANDARDS.md`
+  section 10 says the default egress rules already cover DNS and the SSO
+  host. The NTP default has no rule (D37).
+
+#### D58. Hook order on create: scheduler first, then policy
+
+- Reason: scheduling is what makes the test run. If the policy request were
+  first and were slow, the test would start later for no benefit.
+- Cons: none known. The two calls are independent.
+
+### Notes for feature 007
+
+These are not built. They are consequences of how the hook works that the
+implementer of feature 007 must handle.
+
+1. **A failed policy check request is never retried.** If
+   `RequestPolicyCheckAsync` throws, the failure is logged and dropped (D56).
+   Nothing asks again, so the test stays `Unknown` for good. The same is
+   true when the GitHub token is missing at the time of the request. Feature
+   007 needs a way to recheck tests that stay `Unknown`. The feature 007 plan
+   already lists `POST /api/network-tests/{id}/refresh-policy` for a manual
+   recheck. A periodic sweep over tests with `PolicyStatus = Unknown` would
+   cover the cases nobody notices.
+2. **Clearing `PolicyPrUrl` can leave the old pull request open.** When the
+   egress target changes, D55 clears the stored URL. If that pull request was
+   still open (`PrPending`), it stays open in the GitOps repository and the
+   API no longer knows about it. Someone could merge it and open access to a
+   destination that no test uses any more. Feature 007 should decide what
+   happens to the old pull request: close it, or keep a history of pull
+   requests per test so it can still be found. Until then, the log is the
+   only record of the old URL, and only if feature 007 logged it.
+
+### How to check it
+
+```powershell
+dotnet build HNW.sln
+dotnet test HNW.sln
+```
+
+With the API running, watch its console and use the tests page:
+
+1. Add a test. The log shows `Network policy hook (no-op until feature 007): policy check requested ...`
+   after the scheduler line.
+2. Edit it and change only the name or the schedule. No policy line is logged.
+3. Edit it and change the host or the port. The policy line is logged again.
+4. Disable, enable and delete it. No policy line is logged.
