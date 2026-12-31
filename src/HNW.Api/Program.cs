@@ -91,6 +91,9 @@ builder.Services.AddOptions<ProbeOptions>()
         $"Probe:TimeoutSeconds must be between {ProbeOptions.MinTimeoutSeconds} and {ProbeOptions.MaxTimeoutSeconds}.")
     .ValidateOnStart();
 builder.Services.AddSingleton<TcpProbeHandler>();
+builder.Services.AddSingleton(_ => new HttpProbeClient(HttpProbeClient.CreateHandler()));
+builder.Services.AddSingleton<HttpProbeHandler>();
+builder.Services.AddSingleton<OidcProbeHandler>();
 builder.Services.AddSingleton<IProbeHandlerFactory, ProbeHandlerFactory>();
 builder.Services.AddSingleton<NetworkProbeRunner>();
 

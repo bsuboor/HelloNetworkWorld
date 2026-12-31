@@ -26,10 +26,10 @@ public class TcpProbeHandlerTests
         string destination, int? port, NetworkServiceType type = NetworkServiceType.TcpPort) =>
         new() { Name = "test", Destination = destination, Port = port, ServiceType = type };
 
-    // starts a listener on a free loopback port
-    private static TcpListener StartListener(out int port)
+    // starts a listener on a free port of the given address, or of 127.0.0.1
+    private static TcpListener StartListener(out int port, IPAddress? address = null)
     {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
+        var listener = new TcpListener(address ?? IPAddress.Loopback, 0);
         listener.Start();
         port = ((IPEndPoint)listener.LocalEndpoint).Port;
         return listener;
@@ -37,15 +37,18 @@ public class TcpProbeHandlerTests
 
     // ── CONNECTIONS ──────────────────────────────────────────────────────────
 
-    // AC-004-01: an open port passes and records a latency
+    // AC-004-01: an open port passes and records a latency, by IP address and by host name
     [Theory]
-    [InlineData("127.0.0.1")]
-    [InlineData("localhost")]
-    public async Task Open_port_passes(string destination)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Open_port_passes(bool byName)
     {
-        using var listener = StartListener(out var port);
+        // listen on the address the probe tries first, so that it does not wait for another one
+        var address = byName ? LocalhostAddress.First : IPAddress.Loopback;
+        using var listener = StartListener(out var port, address);
 
-        var result = await new TcpProbeHandler().ProbeAsync(Definition(destination, port), CancellationToken.None);
+        var result = await new TcpProbeHandler().ProbeAsync(
+            Definition(byName ? "localhost" : address.ToString(), port), CancellationToken.None);
 
         Assert.True(result.IsSuccess);
         Assert.NotNull(result.LatencyMs);

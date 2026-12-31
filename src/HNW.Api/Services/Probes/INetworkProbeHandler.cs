@@ -17,11 +17,13 @@ namespace HNW.Api.Services.Probes;
 
 // outcome of one probe. LatencyMs is null when the probe failed.
 // StatusCode is set only by HTTP-based probes. ErrorMessage is null on success.
-public record ProbeResult(bool IsSuccess, int? LatencyMs, int? StatusCode, string? ErrorMessage)
+// Note is extra information about a passing result, never the reason for a failure.
+public record ProbeResult(
+    bool IsSuccess, int? LatencyMs, int? StatusCode, string? ErrorMessage, string? Note = null)
 {
     // builds a passing result
-    public static ProbeResult Success(int latencyMs, int? statusCode = null) =>
-        new(true, latencyMs, statusCode, null);
+    public static ProbeResult Success(int latencyMs, int? statusCode = null, string? note = null) =>
+        new(true, latencyMs, statusCode, null, note);
 
     // builds a failing result with a reason a person can act on
     public static ProbeResult Failure(string errorMessage, int? statusCode = null) =>

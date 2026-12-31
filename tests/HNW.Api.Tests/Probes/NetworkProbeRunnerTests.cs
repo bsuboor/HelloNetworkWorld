@@ -121,6 +121,13 @@ public class NetworkProbeRunnerTests
 
     // ── FACTORY ──────────────────────────────────────────────────────────────
 
+    // builds the real factory with real handlers; nothing is sent by building it
+    private static ProbeHandlerFactory Factory()
+    {
+        var client = new HttpProbeClient(HttpProbeClient.CreateHandler());
+        return new ProbeHandlerFactory(new TcpProbeHandler(), new HttpProbeHandler(client), new OidcProbeHandler(client));
+    }
+
     // these types are only checked by opening a TCP connection
     [Theory]
     [InlineData(NetworkServiceType.TcpPort)]
@@ -131,7 +138,15 @@ public class NetworkProbeRunnerTests
     [InlineData(NetworkServiceType.KubernetesApi)]
     public void Tcp_based_types_use_the_tcp_probe(NetworkServiceType type)
     {
-        Assert.IsType<TcpProbeHandler>(new ProbeHandlerFactory(new TcpProbeHandler()).GetHandler(type));
+        Assert.IsType<TcpProbeHandler>(Factory().GetHandler(type));
+    }
+
+    // the HTTP-based types have their own probes
+    [Fact]
+    public void Http_based_types_have_their_own_probe()
+    {
+        Assert.IsType<HttpProbeHandler>(Factory().GetHandler(NetworkServiceType.HttpEndpoint));
+        Assert.IsType<OidcProbeHandler>(Factory().GetHandler(NetworkServiceType.OidcProvider));
     }
 
     // ── SETTINGS ─────────────────────────────────────────────────────────────

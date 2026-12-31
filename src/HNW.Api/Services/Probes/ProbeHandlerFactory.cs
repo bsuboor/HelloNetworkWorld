@@ -19,14 +19,19 @@ public interface IProbeHandlerFactory
 
 } // end IProbeHandlerFactory
 
-public class ProbeHandlerFactory(TcpProbeHandler tcp) : IProbeHandlerFactory
+public class ProbeHandlerFactory(
+    TcpProbeHandler tcp,
+    HttpProbeHandler http,
+    OidcProbeHandler oidc) : IProbeHandlerFactory
 {
     // Returns the handler for a service type. TCP is the fallback for every type
-    // without its own handler, as the spec asks. HTTP, OIDC, DNS, NTP and SMTP get
-    // their own entries in the next pieces of feature 004.
+    // without its own handler, as the spec asks. DNS, NTP and SMTP get their own
+    // entries in the next pieces of feature 004.
     public INetworkProbeHandler GetHandler(NetworkServiceType serviceType) => serviceType switch
     {
-        _ => tcp,
+        NetworkServiceType.HttpEndpoint => http,
+        NetworkServiceType.OidcProvider => oidc,
+        _                               => tcp,
     };
 
 } // end ProbeHandlerFactory
