@@ -31,4 +31,10 @@ public static class SocketErrorText
         _                              => $"Connection to {host} on port {port} failed: {ex.Message}",
     };
 
+    // returns a message for a host name that could not be resolved, when no connection was tried
+    public static string DescribeLookup(SocketException ex, string host) => ex.SocketErrorCode
+        is SocketError.HostNotFound or SocketError.NoData or SocketError.TryAgain
+        ? Describe(ex, host, 0)   // these messages do not use the port
+        : $"Host name {host} could not be resolved: {ex.Message}";
+
 } // end SocketErrorText

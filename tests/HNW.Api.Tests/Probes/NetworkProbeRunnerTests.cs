@@ -126,7 +126,8 @@ public class NetworkProbeRunnerTests
     {
         var client = new HttpProbeClient(HttpProbeClient.CreateHandler());
         return new ProbeHandlerFactory(
-            new TcpProbeHandler(), new HttpProbeHandler(client), new OidcProbeHandler(client), new DnsProbeHandler());
+            new TcpProbeHandler(), new HttpProbeHandler(client), new OidcProbeHandler(client),
+            new DnsProbeHandler(), new NtpProbeHandler(), new SmtpProbeHandler());
     }
 
     // these types are only checked by opening a TCP connection
@@ -155,6 +156,14 @@ public class NetworkProbeRunnerTests
     public void Dns_has_its_own_probe()
     {
         Assert.IsType<DnsProbeHandler>(Factory().GetHandler(NetworkServiceType.DnsResolve));
+    }
+
+    // NTP and SMTP have their own probes, which wait for the server's answer
+    [Fact]
+    public void Ntp_and_smtp_have_their_own_probes()
+    {
+        Assert.IsType<NtpProbeHandler>(Factory().GetHandler(NetworkServiceType.NtpServer));
+        Assert.IsType<SmtpProbeHandler>(Factory().GetHandler(NetworkServiceType.SmtpRelay));
     }
 
     // ── SETTINGS ─────────────────────────────────────────────────────────────

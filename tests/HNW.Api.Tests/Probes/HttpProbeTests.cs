@@ -116,12 +116,7 @@ public class HttpProbeTests
     public async Task No_answer_is_a_timeout()
     {
         using var server = new FakeHttpServer((_, ct) => Task.Delay(Timeout.Infinite, ct));
-        var client = server.TrustingClient();
-        var runner = new NetworkProbeRunner(
-            new ProbeHandlerFactory(
-                new TcpProbeHandler(), new HttpProbeHandler(client), new OidcProbeHandler(client), new DnsProbeHandler()),
-            Options.Create(new ProbeOptions { TimeoutSeconds = 2 }),
-            NullLogger<NetworkProbeRunner>.Instance);
+        var runner = ProbeTestRunner.For(new HttpProbeHandler(server.TrustingClient()), timeoutSeconds: 2);
 
         var result = await runner.RunAsync(Definition(server.Port)).WaitAsync(TestLimit);
 

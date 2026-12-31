@@ -273,12 +273,7 @@ public class DnsProbeHandlerTests
     public async Task Silent_server_fails_at_the_timeout()
     {
         using var server = FakeDnsServer.Silent();
-        var client = new HttpProbeClient(HttpProbeClient.CreateHandler());
-        var runner = new NetworkProbeRunner(
-            new ProbeHandlerFactory(
-                new TcpProbeHandler(), new HttpProbeHandler(client), new OidcProbeHandler(client), WithoutResend()),
-            Options.Create(new ProbeOptions { TimeoutSeconds = 1 }),
-            NullLogger<NetworkProbeRunner>.Instance);
+        var runner = ProbeTestRunner.For(WithoutResend(), timeoutSeconds: 1);
 
         var result = await runner.RunAsync(Definition(server.Address.ToString(), server.Port)).WaitAsync(TestLimit);
 

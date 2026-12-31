@@ -12,13 +12,16 @@ from feature 003, which ended at D74.
 
 ## Start here in a new session
 
-Last updated 2026-12-31, with piece 3. This section and the ones up to "Agreed
+Last updated 2026-12-31, with piece 4. This section and the ones up to "Agreed
 before building" hold everything that was agreed outside the code.
 
 ### Where the work is
 
-Pieces 1 to 3 are done. **Piece 4, the NTP and SMTP probes, is next.** Nothing calls the
-probes yet, so no test runs until piece 5.
+Pieces 1 to 4 are done, so every probe is built. **Piece 5, the execution
+service, is next.** Nothing calls the probes yet, so no test runs until piece 5.
+
+"What passes and what fails" below is the one rule that all probes follow. Read
+it before changing what any probe accepts.
 
 ### The 10 pieces
 
@@ -29,9 +32,9 @@ AI's plan, not yet reviewed, and can change when the piece is built.
 |---|-------|--------|-----------------|
 | 1 | Probe interface, timeout setting, TCP probe, factory | Done, `8bca00d` | Open port passes, closed port fails |
 | 2 | HTTP and OIDC probes | Done, `3755322` | Status code and latency are returned |
-| 3 | DNS probe | Done. Find the hash with `git log --oneline` | A real lookup passes or fails |
-| 4 | NTP and SMTP probes | Next | Fake local servers in the tests |
-| 5 | Execution service: run the probe, save the result and the note, record a state change | Not started | A pass followed by a fail writes one state change |
+| 3 | DNS probe | Done, `d8dd9dd` | A real lookup passes or fails |
+| 4 | NTP and SMTP probes | Done. Find the hash with `git log --oneline` | Fake local servers in the tests |
+| 5 | Execution service: run the probe, save the result and the note, record a state change | Next | A pass followed by a fail writes one state change |
 | 6 | `POST /api/network-tests/{id}/run-now` and the Run button | Not started | First real result in the browser |
 | 7 | Convert cron to Quartz format | Not started | `*/60` and weekday numbers are correct |
 | 8 | Quartz job and scheduler, load all tests at startup, delete the no-op | Not started | The log shows 3 scheduled jobs |
@@ -41,18 +44,14 @@ AI's plan, not yet reviewed, and can change when the piece is built.
 Run-now (piece 6) comes before the scheduler (piece 8) on purpose. Results are
 then known to work, so a failure in piece 8 is a scheduling problem.
 
-**Piece 4, NTP and SMTP.**
-
-- From the spec: NTP sends a request on UDP 123 and checks the first byte of the
-  reply. SMTP connects, reads the banner, sends EHLO and expects a 250.
-- Proposed: limit how much is read from the SMTP server, as in D87.
-- Proposed: NTP uses UDP, like DNS. Send the request again after a lost packet,
-  accept a reply only from the queried address, and ignore packets that do not
-  match, as the DNS probe does (D95, D96).
-- The default NTP test targets `time.cloudflare.com` (D37).
-
 **Piece 5, execution service.**
 
+- To handle: a result can carry two notes joined into one text, for example an
+  NTP refusal that arrived after a resend. The longest today is about 260
+  characters.
+- To handle: an SMTP failure message holds text that the mail server sent. The
+  probe has already cut it to 200 characters and removed control characters
+  (D105).
 - Agreed: `INetworkTestExecutionService` uses `NetworkProbeRunner` and stores the
   result. A `Note` column is added with a migration made by `dotnet ef`. The
   gateway note is added to the HTTP and OIDC probes.
@@ -118,11 +117,11 @@ These are Bilal Suboor's rules for this feature:
 - Install the .NET 10 SDK with the script at `https://dot.net/v1/dotnet-install.sh`.
   The network must allow `api.nuget.org`, `builds.dotnet.microsoft.com` and
   `dot.net`.
-- Run `dotnet test HNW.sln` on a copy of the repo. Expect 264 passing at piece 3.
+- Run `dotnet test HNW.sln` on a copy of the repo. Expect 373 passing at piece 4.
 - When the AI runs on the Windows machine instead, Linux is covered with the
   `mcr.microsoft.com/dotnet/sdk:10.0` image in Podman. The repo is copied first
   and the copy is mounted read-only, so the Linux build never writes to the
-  Windows `bin` and `obj` folders. Piece 3 was checked this way.
+  Windows `bin` and `obj` folders. Pieces 3 and 4 were checked this way.
 - MariaDB 10.11 can be installed with `apt-get install mariadb-server`. Create
   the database and user named in `appsettings.json`.
 - `dotnet ef` is not part of the repo. Install version 9.0.0, which matches EF
@@ -156,6 +155,9 @@ dotnet ef migrations add <Name> --project src/HNW.Data --startup-project src/HNW
 | R6 | What is the realm path for the default SSO test? `https://common-sso.justice.gov.bc.ca/.well-known/openid-configuration` returned a 404, "Resource not found", when Bilal Suboor opened it on 2026-12-31, so there is no discovery document at the root. Keycloak normally serves it under a realm path. Until the path is known, this test can only show that the server answers: a 404 is below 500, so it passes, with a note that no discovery document was found. | D88 |
 | R7 | Must the API use a forward proxy to reach the internet from Emerald? HTTP and OIDC tests use a proxy if one is configured for the container. TCP, DNS, NTP and SMTP tests cannot. | D90 |
 | R8 | Do any test targets use a certificate from an internal government issuer? If so, that issuer must be added to the API container's trusted certificates, or those tests fail. | D86 |
+| R9 | The SMTP probe departs from the spec: it reads the server's greeting and expects 220. The spec says to send `EHLO` and expect 250. | D103 |
+| R10 | Can FR-003-11 be changed to name `time.cloudflare.com` for the default NTP test? This is the open question of D37 in the feature 003 log. New on 2026-12-31: the NTP probe got an answer from `time.cloudflare.com` three times out of three, and none from `1.1.1.1` in 10 seconds (three requests), from the same network in the same minute. One run from one network supports D37 but does not prove it. | [003, D37](003-network-test-config.md), piece 4 |
+| R11 | Should a refusing NTP server (`DENY` or `RSTR`) fail instead of passing with a note? It is the one case where the rule in "What passes and what fails" is a close call. | D101 |
 
 ---
 
@@ -197,6 +199,73 @@ environment.
   going out of date in the other copy.
 
 The questions for Ryan are R1, R2 and R3 above.
+
+---
+
+## What passes and what fails
+
+This is the one rule behind every probe. The entries D84, D88, D94, D101 and
+D104 each apply it to one protocol.
+
+A network test answers one question: **can the API reach this service, and is
+the service there to be used?** Every reply falls into one of three groups.
+
+1. **No reply in the service's own protocol: fail.** Nothing came back, the
+   connection was refused, or something else answered (a proxy, another
+   protocol, a packet that does not match the request).
+2. **The service answers that it is not available: fail.** The reply is the
+   protocol's way of saying "there is no service for you here".
+3. **The service answers the probe's request with "no": pass, with a note.**
+   The service is there and works. It declined one request that the probe made
+   up and that no real user depends on.
+
+| Probe | Pass | Pass with a note (group 3) | Fail (groups 1 and 2) |
+|-------|------|----------------------------|------------------------|
+| TCP | The port accepts a connection | | Refused, unreachable, timeout |
+| HTTP | Status below 500 | Redirect, 401, 403 (note added in piece 5) | Status 500 and above, 407, certificate error, no answer |
+| OIDC | A discovery document | A status below 500 without a document | As for HTTP |
+| DNS, host name | The name resolves | | The name does not resolve |
+| DNS, IP address | A matching reply | An error code such as `REFUSED` or `SERVFAIL`; a reply after a resend | No matching reply, closed port |
+| NTP | A matching reply | A refusal (kiss code); a clock that is not synchronized; a reply after a resend | No matching reply, closed port |
+| SMTP | A greeting with code 220 | | Any other greeting code, no SMTP greeting, no greeting at all |
+
+### Why a refusing DNS or NTP server passes and a refusing SMTP server fails
+
+The difference is what was refused.
+
+- **DNS and NTP: one request of ours was refused.** The DNS probe asks for
+  `example.com`, a name it has no use for. The NTP probe asks for the time as a
+  client the server has never seen. A `REFUSED` or a kiss code is the answer to
+  that one request. It does not say that the service is down: an internal DNS
+  server refuses outside names and still resolves the names it is there for, and
+  a healthy public NTP server sends `RATE` to a client that asks too often. The
+  probe cannot ask the "right" question, because it does not know which names or
+  clients the server is meant to serve. So it reports what it can prove, that the
+  server is reachable and answering, and the note says that the answer was "no".
+- **SMTP: the service itself was refused.** The SMTP probe asks nothing. The
+  greeting is the server's own first statement, and the protocol gives it one
+  meaning: 220 is "ready", and any other code is "no mail service for you on
+  this connection" (RFC 5321 names 554 for exactly this). After such a greeting
+  a client can do nothing but leave. No request of ours could have been a better
+  one, so nothing is left that a note could qualify. An SMTP relay test exists
+  to show that mail could be handed over from here, and it cannot.
+- **HTTP follows the same line.** A 401, 403 or 404 is "no" to the one page the
+  probe asked for, from a server that works. A 500 or 503 is the server saying
+  that it cannot serve.
+
+The close call is an NTP server that answers `DENY` or `RSTR`. Those codes
+mean that this client will never be served, which is near to group 2. Bilal
+Suboor decided on 2026-12-31 that they pass with a note, like DNS: the reply
+still proves that the network path to the server is open, and a firewall rule
+is what these tests are mostly used to check. The note is then the only sign
+that no time will ever come from that server. This is question R11 for Ryan.
+
+Two more rules hold for every probe:
+
+- A note never turns a failure into a pass. It only says that a pass proves
+  less than usual.
+- A reply that cannot be matched to the probe's own request is not a reply. It
+  is ignored, and the probe keeps waiting (D95, D100).
 
 ---
 
@@ -265,6 +334,36 @@ The system, or a DNS server it uses, may still remember an earlier answer.
   servers have become unreachable. Its latency is then close to 0. How long this
   lasts depends on the system and on the record's lifetime.
 - A DNS test by IP address is not affected: every run sends a packet.
+
+### L5. A mail server that delays its greeting on purpose can time out
+
+Some mail servers wait several seconds before they send their greeting. It is a
+defence against spam software, which often does not wait. The wait is usually a
+few seconds, it can be longer, and the server decides it.
+
+- Effect: a healthy mail server fails with "No answer within 10 second(s)."
+  when its delay is longer than the probe timeout. With a shorter delay it
+  passes, and the latency includes the delay, so the server looks slow.
+- How to recognise it: an SMTP test that always times out, or always shows the
+  same latency of whole seconds, while a TCP test of the same host and port
+  passes at once.
+- What can be done: `Probe:TimeoutSeconds` can be raised, up to 60. It applies
+  to every probe, and the web page stops waiting after 15 seconds (D77).
+- Not changed: the probe cannot make the server greet sooner. Sending anything
+  before the greeting is what the delay is there to catch, and such a server
+  may then refuse the connection.
+- Rejected, a longer timeout for SMTP only: a second setting that no spec asks
+  for. It is the right fix if this happens with a real target.
+
+### L6. An SMTP test on port 465 always times out
+
+Port 465 expects TLS from the first byte, and the server says nothing until the
+client has started it. The probe never starts TLS (D103), so it waits for a
+greeting that does not come.
+
+- Effect: the test fails with a timeout although the server is healthy.
+- Ports 587 and 25 send their greeting in plain text and work.
+- To check only that port 465 is reachable, use a TCP test.
 
 ---
 
@@ -839,4 +938,235 @@ image in Podman, .NET SDK 10.0.405, on a read-only copy of the repo):
   and one test covers it by sending a valid reply from another port.
 
 Checked by Bilal Suboor on the developer machine (Windows) on 2026-12-31: all 264
+tests pass.
+
+---
+
+## Piece 4: NTP and SMTP probes
+
+**Commit**: `feat(004): add the NTP and SMTP probes`
+
+### What was built
+
+| File | Change |
+|------|--------|
+| `Probes/NtpProbeHandler.cs` | New. Sends one NTP request over UDP and waits for the reply that matches it. |
+| `Probes/NtpMessage.cs` | New. Builds the request, decides whether a packet is the reply, and reads what the reply says about the server. |
+| `Probes/SmtpProbeHandler.cs` | New. Connects, reads the greeting, sends `QUIT`. |
+| `Probes/SmtpGreeting.cs` | New. Reads a greeting of one or more lines and makes its text safe. |
+| `Probes/UdpExchange.cs` | New. The UDP rules of piece 3, moved here so that DNS and NTP share them (D99). |
+| `Probes/DnsProbeHandler.cs` | Uses `UdpExchange`. Its behaviour and its messages are unchanged. |
+| `Probes/SocketErrorText.cs` | One new method for a failed name lookup, used by DNS and NTP. |
+| `Probes/ProbeHandlerFactory.cs`, `Program.cs` | `NtpServer` and `SmtpRelay` use their own handlers. Every probe in the spec now has one. |
+| `tests/.../Probes/FakeUdpServer.cs` | New. The serving code of `FakeDnsServer`, moved here for NTP to share. |
+| `tests/.../Probes/FakeNtpServer.cs`, `FakeSmtpServer.cs` | New. Local servers for the tests. |
+| `tests/.../Probes/NtpMessageTests.cs`, `NtpProbeHandlerTests.cs`, `SmtpGreetingTests.cs`, `SmtpProbeHandlerTests.cs` | New. |
+| `tests/.../Probes/ProbeTestRunner.cs` | New. Builds the real runner around one handler. The HTTP and DNS timeout tests use it instead of building the whole factory. |
+| `tests/.../Probes/FakeDnsServer.cs`, `DnsProbeHandlerTests.cs`, `HttpProbeTests.cs`, `NetworkProbeRunnerTests.cs` | Follow the changes above. No DNS test changed what it checks. |
+| `docs/decisions/003-network-test-config.md` | The result of the real NTP queries is added to D37. |
+
+### Why it was built this way
+
+NTP is the second probe that uses UDP, and it needs the same four things as
+DNS: replies only from the queried address, a way to match a reply to the
+request, a resend after a lost packet, and one wording for a closed port. That
+code is now in one class. Each of the two probes keeps only its own message
+format.
+
+SMTP is the first protocol where the server speaks first. The probe therefore
+has nothing to send before it can judge the server, and it was built to send as
+little as possible afterwards.
+
+### Decisions
+
+#### D99. DNS and NTP share one class for the UDP rules
+
+The send, resend and listen loop of piece 3 moved from `DnsProbeHandler` to
+`UdpExchange`, with the resend note and the socket error messages.
+
+- Pros: each rule exists once (as in D82). A fix to the resend logic reaches
+  both probes.
+- Cons: `DnsProbeHandler`, which was already pushed, changed in this piece.
+- What guards the change: no DNS test changed what it checks, and all of them
+  pass. Their fake server was split in two files, and one test builds its
+  runner with the new helper.
+- Rejected, a copy of the loop in the NTP probe: about 50 lines of timing code
+  twice, which would drift apart.
+
+#### D100. The NTP request carries a random value, and the reply must return it
+
+The request is a 48-byte client request, version 4. Its transmit timestamp
+holds 8 random bytes from the system's secure random source, not the time. An
+NTP server must copy that field into the "origin" field of its reply.
+
+A reply is accepted only when all of these hold:
+
+1. It comes from the IP address and port that were queried (D95, rule 1).
+2. It is at least 48 bytes long.
+3. Its first byte says "server reply" (mode 4). This is the check that the spec
+   asks for. An echo of the probe's own packet has mode 3 and is not a reply.
+4. Its origin field equals the random value of this probe.
+
+A packet that does not match is ignored, as for DNS.
+
+- Pros: a late reply to an earlier run, a stray packet or a broadcast cannot
+  produce a result. The request does not give away the machine's clock.
+- Cons: a server that does not copy the field, against RFC 5905, fails with a
+  timeout. `time.cloudflare.com` copies it (see "How to check it").
+- Rejected, the spec's check alone: any NTP server packet from that address
+  would pass, also one that answers somebody else.
+- The server's version number is not checked. A server may answer in version 3.
+- The server's time is not read and not compared with the local clock. The test
+  is about reachability. A clock check would need its own pass rule.
+- Resends work as in D96: the same request, after 3 and after 6 seconds, with
+  the same note.
+
+#### D101. A refusing or unsynchronized NTP server passes with a note
+
+Bilal Suboor decided this on 2026-12-31. The reason, and the comparison with
+SMTP, is in "What passes and what fails".
+
+- A refusal is a reply with stratum 0 and a four-letter "kiss code", such as
+  `DENY`, `RSTR` or `RATE`. Note: "The server answered, but refused the request
+  (kiss code RATE)."
+- Not synchronized is a reply with the alarm value in its first byte, with
+  stratum 16, or with stratum 0 and no refusal. The kiss codes `INIT` and `STEP`
+  belong here: they describe the server's own clock. Note: "The server
+  answered, but says its clock is not synchronized."
+- Pros: the result separates "the network path is closed" from "the server
+  said no".
+- Cons: a server that will never give this client the time is shown as a pass
+  (R11). The note is not saved until piece 5.
+- A refusal ends the probe. The request is never sent again after one, in line
+  with RFC 5905, which tells a client to stop after `DENY` or `RSTR`.
+- The kiss code is put in the note only when it is four letters or digits,
+  because the text comes from the server.
+- Not handled: `RATE` asks a client to slow down. The schedule belongs to the
+  user, and the probe does not change it.
+
+#### D102. A host name with several addresses: the next one only after an error
+
+The default NTP test uses a host name. The probe resolves it, then queries the
+first address. It moves to the next address only when the operating system
+reports an error for the current one: no route, or a closed port. It never
+moves on after silence, because silence ends at the probe timeout.
+
+- Pros: a machine with no IPv6 route still reaches a server whose first
+  address is IPv6. This avoids the UDP form of L1.
+- Cons: if the first address is silently dropped, the test times out although
+  another address may work. A second test with that IP address shows it.
+- Rejected, send to all addresses at once: more packets per test, and a result
+  that no longer says which address answered.
+- The latency includes the lookup, as for TCP (D79).
+- When every address gives an error, the message names the last one.
+
+#### D103. DEPARTURE FROM THE SPEC: the SMTP probe reads only the greeting
+
+**For Ryan to confirm (R9).** Bilal Suboor decided this on 2026-12-31. The spec
+says: read the banner, send `EHLO`, expect 250. The probe reads the greeting
+and stops there. It never sends `EHLO`, never starts TLS, never logs in and
+never sends mail.
+
+- Pros: the greeting already answers the question (see D104). The probe does
+  not start a mail session on a server it was only asked to reach, every few
+  minutes, from an address that may not be allowed to relay.
+- Cons: a server that greets with 220 and then rejects every `EHLO` passes. A
+  test on port 465 cannot work (L6).
+- Rejected, the spec's `EHLO`: it starts a mail session, and it needs a host
+  name for the probe to present, which no setting provides.
+- Rejected, `STARTTLS`: it would test the certificate, which is useful, but it
+  is a second feature with its own failure cases.
+
+#### D104. Only a 220 greeting passes
+
+Any other complete greeting fails, for example 421 or 554. The message gives
+the code and the server's text: "The mail server at mail.example.com on port
+587 answered with 554, not 220: No SMTP service here".
+
+- The reason is in "What passes and what fails": the greeting is the server's
+  own statement about the whole service, not an answer to a request.
+- Pros: a relay that has blocked the API's address shows as a failure, which
+  is what it is for the user.
+- Cons: a server that is briefly overloaded (421) is a failure for that run.
+- Rejected, pass with a note (as for DNS and NTP): after such a greeting no
+  mail can be handed over, so there is no working service for a note to
+  qualify.
+- The latency runs until the greeting is complete. It is empty on a failure
+  (D79).
+
+#### D105. The greeting has a size limit, and its text is made safe
+
+The destination is chosen by a user, so the server can send anything.
+
+- At most 4096 bytes are read. A greeting that is not complete by then fails:
+  "The greeting of ... is longer than 4096 bytes. It was not read further."
+- Data that cannot be a greeting fails at once, also in the middle of a line:
+  "... answered, but not with an SMTP greeting." A web server or an SSH server
+  on that port is therefore reported in milliseconds, not after the timeout.
+- A greeting may have several lines ("220-" continues, "220 " ends). Every
+  line must carry the same code.
+- The server's text in a failure message is cut to 200 characters, and every
+  character that is not printable ASCII becomes "?". A server cannot put
+  control characters or a very long text into a stored result.
+- Pros: memory and stored text are bounded, whatever the server does.
+- Cons: a real greeting above 4096 bytes would fail. A greeting is normally
+  one short line.
+
+#### D106. `QUIT` is sent, and can never change the result
+
+After a complete greeting, with any code, the probe sends `QUIT` and closes.
+RFC 5321 expects this from a client, also after a 554 greeting. It keeps "lost
+connection" lines out of the server's log.
+
+- The result is decided before `QUIT` is sent. Every error while sending it is
+  ignored, on purpose: a broken connection, a closed one, a cancellation.
+- The send has its own limit of 1 second. It does not use the probe timeout, so
+  a timeout that falls in that moment does not turn a pass into a failure.
+- The probe does not wait for the server's answer to `QUIT`.
+- When there is no complete greeting, nothing at all is sent.
+- Cons: a server that stops reading can hold the probe for up to 1 second after
+  the result is known. The latency is not affected.
+
+### How to check it
+
+```powershell
+dotnet build HNW.sln
+dotnet test HNW.sln
+```
+
+Expect 373 passing tests: 264 from before and 109 new ones.
+
+For this piece the AI ran on the developer machine, not in a cloud workspace.
+
+Checked on the developer machine (Windows, .NET SDK 10.0.405) by the AI on
+2026-12-31:
+
+- All 373 tests pass, three times in a row.
+- Real NTP queries through the probe runner, from a throwaway program outside
+  the repo. `time.cloudflare.com` (it resolved to `162.159.200.1` and
+  `162.159.200.123`) passed three times out of three, with a latency of 4 to 18
+  ms and no note. `1.1.1.1` failed with "No answer within 10 second(s)." after
+  three requests. This is recorded in D37 of the feature 003 log and in R10.
+- No connection was made to a real mail server.
+
+Checked on Linux by the AI on 2026-12-31 (the `mcr.microsoft.com/dotnet/sdk:10.0`
+image in Podman, .NET SDK 10.0.405, on a read-only copy of the repo):
+
+- All 373 tests pass, three times in a row. IPv6 was available, so the `::1`
+  tests ran.
+- The DNS, NTP and SMTP tests were also run against 31 deliberately broken
+  versions of the new and the shared code, one fault at a time. Among them, for
+  NTP: the length, the mode or the origin field not checked, a fixed value in
+  place of the random one, a missing note, `INIT` counted as a refusal, the
+  next address not tried. For the shared UDP code: no resend, resends without
+  a limit, a packet that is too large accepted, the Linux error code for a
+  closed port not handled. For SMTP: any code passes, no size limit, the text
+  not cleaned or not cut, `EHLO` sent, `QUIT` not sent, an error while sending
+  `QUIT` not ignored, `QUIT` without its time limit. Each one made at least one
+  test fail.
+- Not broken on purpose: rule 1 of D100, as in piece 3. The operating system
+  enforces it, and one test covers it by sending a valid reply from another
+  port.
+
+Checked by Bilal Suboor on the developer machine (Windows) on 2026-12-31: all 373
 tests pass.

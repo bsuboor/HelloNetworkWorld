@@ -748,6 +748,13 @@ pass the existence check, and then one insert fails on the primary key.
 - Not verified: no NTP request was sent to either address while building
   this. The claim about `1.1.1.1` should be confirmed before the spec is
   changed.
+- Checked on 2026-12-31, with the NTP probe of feature 004 (piece 4), from the
+  developer machine: `time.cloudflare.com` answered three requests out of three
+  (4 to 18 ms). `1.1.1.1` did not answer: the probe sent its request three times
+  in 10 seconds and got no reply. The same network let NTP through to
+  `time.cloudflare.com` in the same minute, so the path was open. This supports
+  the reason above. It is one run from one network, so it is evidence, not
+  proof. See R10 in [004-network-test-execution.md](004-network-test-execution.md).
 - Also for Ryan: `CODING_STANDARDS.md` section 10 lists the default egress
   rules as DNS (53) and `common-sso.justice.gov.bc.ca` (443). Neither target
   has an egress rule for UDP 123, so on Emerald this test fails until a
@@ -1594,6 +1601,8 @@ list of 51 items. Each item names the decision that explains it where there is o
 
 3. **The NTP default test targets `time.cloudflare.com`, not `1.1.1.1`**
    (D37, FR-003-11). Neither address has been tested for NTP.
+   Update, 2026-12-31: both were tested in feature 004. `time.cloudflare.com`
+   answered and `1.1.1.1` did not. The result is recorded in D37.
 4. **Emojis were removed from the interface** (D31). This also overrides the
    text of FR-005-06 in the feature 005 spec.
 5. **Hour intervals (2, 3, 4, 6, 12) were added to the schedule builder**
@@ -1675,6 +1684,7 @@ list of 51 items. Each item names the decision that explains it where there is o
 #### F. Not verified or not tested
 
 26. **Neither NTP address has been sent an NTP request** (D37).
+    Update, 2026-12-31: done in feature 004. The result is recorded in D37.
 27. **Quartz and `*/60`.** Quartz is expected to reject a minute step above
     59. This has not been checked. Feature 004 should build the Quartz
     expression from the expanded values (D38).

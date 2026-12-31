@@ -95,6 +95,8 @@ builder.Services.AddSingleton(_ => new HttpProbeClient(HttpProbeClient.CreateHan
 builder.Services.AddSingleton<HttpProbeHandler>();
 builder.Services.AddSingleton<OidcProbeHandler>();
 builder.Services.AddSingleton<DnsProbeHandler>();
+builder.Services.AddSingleton<NtpProbeHandler>();
+builder.Services.AddSingleton<SmtpProbeHandler>();
 builder.Services.AddSingleton<IProbeHandlerFactory, ProbeHandlerFactory>();
 builder.Services.AddSingleton<NetworkProbeRunner>();
 
