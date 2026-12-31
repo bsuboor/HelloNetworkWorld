@@ -34,7 +34,8 @@ public record NetworkTestResultSummaryDto(
     bool IsSuccess,
     int? LatencyMs,
     string? ErrorMessage,
-    DateTimeOffset ExecutedAt
+    DateTimeOffset ExecutedAt,
+    string? Note = null   // what a passing result proves less than usual (feature 004)
 );
 
 public record CreateNetworkTestRequest(

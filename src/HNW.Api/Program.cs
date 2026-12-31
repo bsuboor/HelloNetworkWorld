@@ -113,6 +113,17 @@ builder.Services.AddSingleton(ProbeLocation.FromConfiguration(builder.Configurat
 builder.Services.AddSingleton<TestRunLocks>();
 builder.Services.AddScoped<INetworkTestExecutionService, NetworkTestExecutionService>();
 
+// ── Run-now (feature 004) ────────────────────────────────────────────────────
+// A number outside the allowed range stops the API at startup with a clear error
+builder.Services.AddOptions<RunNowOptions>()
+    .Bind(builder.Configuration.GetSection(RunNowOptions.SectionName))
+    .Validate(o => o.IsValid(),
+        $"RunNow:MaxConcurrentRuns must be between {RunNowOptions.MinMaxConcurrentRuns} " +
+        $"and {RunNowOptions.MaxMaxConcurrentRuns}.")
+    .ValidateOnStart();
+builder.Services.AddSingleton<RunNowGate>();
+builder.Services.AddScoped<INetworkTestRunNowService, NetworkTestRunNowService>();
+
 // ── HTTP Pipeline ─────────────────────────────────────────────────────────────
 var app = builder.Build();
 

@@ -12,14 +12,14 @@ from feature 003, which ended at D74.
 
 ## Start here in a new session
 
-Last updated 2026-12-31, with piece 5. This section and the ones up to "Agreed
+Last updated 2026-12-31, with piece 6. This section and the ones up to "Agreed
 before building" hold everything that was agreed outside the code.
 
 ### Where the work is
 
-Pieces 1 to 5 are done. A test can now be run and its result saved, but nothing
-calls the execution service yet. **Piece 6, run-now and the Run button, is
-next.** It gives the first result in the browser.
+Pieces 1 to 6 are done. A test can now be run from the page with the Run
+button, and its result is saved and shown. Nothing runs on a schedule yet.
+**Piece 7, the conversion of cron to the Quartz format, is next.**
 
 "What passes and what fails" below is the one rule that all probes follow. Read
 it before changing what any probe accepts.
@@ -39,35 +39,15 @@ AI's plan, not yet reviewed, and can change when the piece is built.
 | 2 | HTTP and OIDC probes | Done, `3755322` | Status code and latency are returned |
 | 3 | DNS probe | Done, `d8dd9dd` | A real lookup passes or fails |
 | 4 | NTP and SMTP probes | Done, `8ee8d8d` | Fake local servers in the tests |
-| 5 | Execution service: run the probe, save the result and the note, record a state change | Done. Find the hash with `git log --oneline` | A pass followed by a fail writes one state change |
-| 6 | `POST /api/network-tests/{id}/run-now` and the Run button | Next | First real result in the browser |
-| 7 | Convert cron to Quartz format | Not started | `*/60` and weekday numbers are correct |
+| 5 | Execution service: run the probe, save the result and the note, record a state change | Done, `3d883dd` | A pass followed by a fail writes one state change |
+| 6 | `POST /api/network-tests/{id}/run-now` and the Run button | Done. Find the hash with `git log --oneline` | First real result in the browser |
+| 7 | Convert cron to Quartz format | Next | `*/60` and weekday numbers are correct |
 | 8 | Quartz job and scheduler, load all tests at startup, delete the no-op | Not started | The log shows 3 scheduled jobs |
 | 9 | `GET /health/network` with real data | Not started | The JSON matches FR-004-08 |
 | 10 | Summary of this log, and the `AI/` tracking files | Not started | Documents only |
 
 Run-now (piece 6) comes before the scheduler (piece 8) on purpose. Results are
 then known to work, so a failure in piece 8 is a scheduling problem.
-
-**Piece 6, run-now.**
-
-- To handle: `INetworkTestExecutionService.RunAsync` does not check whether the
-  test is enabled (D107). Run-now must return 400 for a disabled test itself.
-- To handle: the service returns `TestNotFound` and `TargetChanged` without
-  throwing. Proposed: 404 for the first, and 409 for the second with a message
-  to run the test again.
-- To know: the developer's `hnw_dev` database gets the three new result columns
-  the next time the API starts (D113).
-
-- Agreed: the result is saved and counts toward state changes. A disabled test
-  returns 400. Result times are shown in fixed BC time.
-- Agreed: run-now is a direct call. What it would need with a separate worker
-  is listed in AD4.
-- The times to change are in `TestsPage.jsx` (two places) and
-  `DashboardPage.jsx` (one place). They use the browser's time zone today.
-- `TestsPage.jsx` waits 3 seconds after a run before it reloads, and shows
-  nothing when a run fails (003, gap 13). Proposed: fix both.
-- The page gives up on any request after 15 seconds (D77).
 
 **Piece 7, cron conversion.**
 
@@ -118,7 +98,7 @@ These are Bilal Suboor's rules for this feature:
 - Install the .NET 10 SDK with the script at `https://dot.net/v1/dotnet-install.sh`.
   The network must allow `api.nuget.org`, `builds.dotnet.microsoft.com` and
   `dot.net`.
-- Run `dotnet test HNW.sln` on a copy of the repo. Expect 442 passing at piece 5.
+- Run `dotnet test HNW.sln` on a copy of the repo. Expect 477 passing at piece 6.
 - When the AI runs on the Windows machine instead, Linux is covered with the
   `mcr.microsoft.com/dotnet/sdk:10.0` image in Podman. The repo is copied first
   and the copy is mounted read-only, so the Linux build never writes to the
@@ -160,6 +140,7 @@ dotnet ef migrations add <Name> --project src/HNW.Data --startup-project src/HNW
 | R10 | Can FR-003-11 be changed to name `time.cloudflare.com` for the default NTP test? This is the open question of D37 in the feature 003 log. New on 2026-12-31: the NTP probe got an answer from `time.cloudflare.com` three times out of three, and none from `1.1.1.1` in 10 seconds (three requests), from the same network in the same minute. One run from one network supports D37 but does not prove it. | [003, D37](003-network-test-config.md), piece 4 |
 | R11 | Should a refusing NTP server (`DENY` or `RSTR`) fail instead of passing with a note? It is the one case where the rule in "What passes and what fails" is a close call. | D101 |
 | R12 | How many results in a row should confirm a state change: 1, as FR-004-06 says, or 2, so that one odd result records nothing? It is a setting, and the default is 1 until this is answered. | AD1 |
+| R13 | Run-now is public in phase 1: anyone who can reach the API can make it contact the target of a test. Piece 6 allows one run-now per test and 5 at once over all tests (`RunNow:MaxConcurrentRuns`), and does not stop runs one after another (L9). Is that enough until sign-in with Keycloak, or should run-now need sign-in, or the whole API a rate limit, before it is deployed? | D119, L9 |
 
 ---
 
@@ -509,6 +490,43 @@ after the other (D111), but not always in the order in which they started.
   result, but the two callers have different cancellation rules, and a run-now
   could return a result from before the button was pressed.
 
+### L8. On OpenShift, run-now breaks when the probe timeout is above about 30 seconds
+
+A run-now request stays open until its probe has ended. An OpenShift route
+usually ends a request that has had no answer for about 30 seconds.
+
+- Effect: with `Probe:TimeoutSeconds` above about 25, a run-now of a target
+  that does not answer is cut off by the route. The page shows an error. The
+  API notices the closed connection, cancels the probe and saves nothing (D81,
+  D122), so the timeout is not recorded as a failing result either.
+- With the default of 10 seconds there is no problem.
+- The page waits 65 seconds for a run-now (D123). That only helps where nothing
+  between the page and the API ends the request earlier, such as on a
+  developer machine.
+- The 30 seconds is the usual default and was not measured on Emerald. The
+  routes there use AVI (`dataclass-medium`), whose own limit is not known to
+  this log.
+- Scheduled runs are not affected: no request is open while they run.
+- Recorded by Bilal Suboor's decision on 2026-12-31. The fix, if a longer
+  probe timeout is ever needed, is the run-request table of AD4, or a longer
+  timeout on the route.
+
+### L9. Nothing stops run-now requests one after another
+
+`RunNow:MaxConcurrentRuns` (D119) limits how many run-now requests are in
+progress at the same moment. One run-now per test at a time (D118) stops a
+second run only while the first is in progress.
+
+- Effect: a script can run the same test again as soon as each run has ended,
+  for as long as it likes. Every run contacts the target and adds a result row,
+  and results are never purged.
+- The effect on a target is small: one connection at a time per test, and at
+  most 5 at a time from this API.
+- It is a question for Ryan (R13). The usual answers are sign-in for run-now,
+  or a rate limit for the whole API.
+- Both limits are kept in memory in one process (A1). Two copies of the API
+  would each allow their own 5.
+
 ---
 
 ## Known gaps
@@ -531,6 +549,29 @@ column. The API writes the location to its log at startup, so "local" on a
 cluster is visible there. The chart is outside this repository and outside
 feature 004.
 
+### G3. The web client's lint cannot run
+
+`npm run lint` stops with "ESLint couldn't find an eslint.config.(js|mjs|cjs)
+file". The web client has ESLint 9 and no configuration file for it. This was
+found in piece 6 and was so before it. No JavaScript of features 003 and 004
+has been checked by the linter. Adding a configuration is a change to the
+project's tools, and is not part of feature 004.
+
+### G4. The History dialog has no Note column, and shows nothing yet
+
+The dialog calls the results endpoint of feature 005, which does not exist
+(003, gap 14). Piece 6 changed only its time column, to BC time (D125). When
+feature 005 builds the endpoint, the dialog needs a Note column, with the same
+rules as D124: cut short, whole text reachable, plain text only.
+
+### G5. The Run button has no automated test
+
+The web client's tests run without a browser, so they cannot click a button.
+Piece 6 tests the functions behind the button and the first view of
+`ExpandableText`, and the button itself is checked by hand (see "Checking the
+button by hand" in piece 6). Closing this gap needs a browser-like test
+environment and a React testing library, which are new packages.
+
 ---
 
 ## Agreed before building
@@ -541,10 +582,6 @@ builds it, and its row is then removed from this table.
 
 | Piece | Decision |
 |-------|----------|
-| 6 | A run-now result is saved and counts toward state changes. Both come from the execution service of piece 5. |
-| 6 | Run-now is a direct call, as FR-004-07 says (AD4). |
-| 6 | Run-now on a disabled test returns 400. |
-| 6 | The page shows result times in fixed BC time (UTC-7), not in the browser's time zone. This matches D59. |
 | 8 | A job checks that its test still exists and is enabled before it runs (D46). |
 | 8 | The Quartz trigger sets UTC explicitly (D17). |
 | 8 | The hook changes the schedule at once, and the scheduler also re-reads the test table every minute (AD3). |
@@ -1600,3 +1637,378 @@ image in Podman, .NET SDK 10.0.405, on a read-only copy of the repo):
 
 Checked by Bilal Suboor on the developer machine (Windows) on 2026-12-31: all 442
 tests pass.
+
+---
+
+## Piece 6: run-now and the Run button
+
+**Commit**: `feat(004): add run-now and the Run button`
+
+### What was built
+
+| File | Change |
+|------|--------|
+| `Services/INetworkTestRunNowService.cs` | New. The interface, and the result that run-now returns. |
+| `Services/NetworkTestRunNowService.cs` | New. The rules of run-now, and its messages. |
+| `Services/RunNowGate.cs` | New. One run-now per test, and a limit over all tests. |
+| `Services/RunNowOptions.cs` | New. Reads `RunNow:MaxConcurrentRuns`. |
+| `Controllers/NetworkTestsController.cs` | The endpoint `POST /api/network-tests/{id}/run-now`. |
+| `Infrastructure/GlobalExceptionHandler.cs` | Two new exceptions: 409 and 429. |
+| `Services/INetworkTestService.cs`, `NetworkTestService.cs` | The latest result of a test in the list now carries its `Note`. |
+| `Program.cs`, `appsettings.json` | Registers the classes above. The new setting, with its default of 5. |
+| `tests/HNW.Api.Tests/NetworkTestRunNowServiceTests.cs` | New. |
+| `HNW.WebClient/src/api/networkTestsApi.js` | The run-now call waits 65 seconds. |
+| `HNW.WebClient/src/pages/TestsPage.jsx` | The Run button, the line above the table, the error message and the note in the table, BC time. |
+| `HNW.WebClient/src/pages/DashboardPage.jsx` | The note on a tile, long texts cut short, BC time. |
+| `HNW.WebClient/src/components/ExpandableText.jsx` | New. A long text with "Show all" and "Show less". |
+| `HNW.WebClient/src/utils/bcTime.js`, `resultText.js` | New. The time of a result in BC time, and the words shown for a result and a run. |
+| `HNW.WebClient/src/index.css` | Styles for the parts above, and the layout of the table of tests (D127). |
+| `bcTime.test.js`, `resultText.test.js`, `ExpandableText.test.jsx` | New. |
+
+No migration and no new package.
+
+### Why it was built this way
+
+Run-now has rules that a scheduled run does not have: a disabled test is
+refused, and somebody is waiting for the answer. Those rules are in a service
+of their own. The probe, the saved result and the state change still come from
+the execution service of piece 5, so a result is saved in one way only.
+
+The API is public in phase 1 (R13). The Run button is therefore not the only
+caller, and what stops repeated runs has to be in the API as well as on the
+page.
+
+### What the endpoint answers
+
+| Case | Answer |
+|------|--------|
+| The probe ran and passed, or ran and failed | 200 with the saved result |
+| The test does not exist, or is deleted, before or during the probe | 404 |
+| The test is disabled | 400, "This test is disabled. Enable it to run it." |
+| A run-now of this test is in progress | 409, "This test is already running." |
+| 5 run-now requests are in progress (the setting) | 429, "5 tests are already being run by hand, which is the limit. Wait for one to finish, then try again." |
+| The destination, port or service type was edited during the probe | 409, "The test was edited while it ran. Nothing was saved. Run it again." |
+| The test was disabled during the probe | 200 with the saved result (D112) |
+| The caller closed the connection | The probe is cancelled and nothing is saved (D81) |
+
+The result has `id`, `isSuccess`, `latencyMs`, `statusCode`, `errorMessage`,
+`note`, `executedAt`, `location` and `stateChanged`.
+
+### Decisions
+
+#### D116. The rules of run-now are in their own service
+
+- `NetworkTestRunNowService` checks the test, asks the gate (D118, D119), calls
+  the execution service, and turns its outcome into a result or an exception.
+  The controller method is two lines, like the others in that file.
+- Pros: the execution service stays as piece 5 left it, and the scheduler job
+  of piece 8 can call it without the rules of run-now.
+- Cons: one more class and one more interface.
+- Rejected, put the checks in the controller: every other check of this API is
+  in a service, and the header of the controller says so.
+- Rejected, put the checks in the execution service: a scheduled run must skip
+  a disabled test silently and must not be counted by the limit (D107).
+
+#### D117. A probe that fails is a 200
+
+- The request worked: the probe ran and its result is saved. The result says
+  that the target failed, with `isSuccess` false and the reason.
+- Pros: the page can tell "the target is down" from "the run could not be
+  done". The first is a result, the second is an error.
+- Rejected, 502 or 503 for a failing target: a proxy or a monitoring tool would
+  read it as a failure of this API.
+
+#### D118. One run-now per test at a time, and the second gets 409
+
+Bilal Suboor decided this on 2026-12-31.
+
+- `RunNowGate` keeps the ids of the tests that are being run by hand. A second
+  request for the same test is refused at once with "This test is already
+  running."
+- Pros: many clicks, or a script, give one probe and one result. The answer is
+  immediate.
+- Cons: it works inside one process only (A1). With two copies of the API, two
+  run-now requests of one test could run together. The results would still be
+  saved one after the other, but only inside each copy (D111).
+- A scheduled run does not block a run-now, and is not blocked by one. That
+  overlap is L7.
+- Rejected, let the second request wait for the first and return that result:
+  the caller would get a result from before the request was sent.
+- Rejected, let both run: two probes to the same target for nothing.
+
+#### D119. At most 5 run-now requests at once over all tests, and the next gets 429
+
+Bilal Suboor decided this on 2026-12-31. It is a question for Ryan (R13).
+
+- The setting is `RunNow:MaxConcurrentRuns`. The default is 5 and the allowed
+  range is 1 to 50. A value outside the range stops the API at startup with a
+  clear error, like the other settings of this feature.
+- Why: the API is public in phase 1, and every run-now makes the API contact a
+  target and hold a request open for up to the probe timeout.
+- Scheduled runs are not counted, so the Run button can never hold up the
+  schedule.
+- A request that is refused takes no place: not a disabled test, an unknown
+  test, or a test that is already running.
+- **What it does not do**: it limits runs at the same time only. It does not
+  stop someone from running tests again and again, one after the other. That
+  is known limit L9.
+- Cons: it works inside one process only (A1). Two copies of the API would
+  allow 5 each.
+- Rejected, a limit per caller: the API has no sign-in yet, and an IP address
+  behind the OpenShift router is not a reliable name for a caller.
+- Rejected, ASP.NET rate limiting middleware: it is the right tool for L9, but
+  it is a decision for the whole API and not for one endpoint (R13).
+
+#### D120. The checks run in a fixed order, so the caller gets the real reason
+
+- The order is: 404 (unknown or deleted), 400 (disabled), 409 (already
+  running), 429 (the limit).
+- A deleted test that is also disabled is 404, not 400. A caller must not learn
+  from the answer that a deleted test existed.
+- A disabled test is 400 also when the limit is reached. Waiting would not
+  help, so "try again" would be the wrong advice.
+- A test that is already running is 409 also when the limit is reached, for the
+  same reason.
+
+#### D121. Deleted during the probe is 404, and edited during the probe is 409
+
+These were the proposals of piece 5 (D112). They are now built.
+
+- Deleted: the same answer as for a test that was deleted before the request.
+- Edited: the result would describe a target that the test no longer has, so
+  nothing is saved, and the message says to run the test again.
+- Pros: 409 tells the page that a second try makes sense. 404 tells it that the
+  test is gone.
+
+#### D122. A caller that closes the connection gets no result, and it is not an error
+
+- The request's cancellation reaches the probe. The run stops and nothing is
+  saved (D81). The place in the gate is given back.
+- No code of this project handles the closed connection. ASP.NET Core ends
+  such a request itself.
+- This was found with a real call. The AI first wrote code for this case in
+  `GlobalExceptionHandler`. A real request that was abandoned after 2 seconds
+  never reached that code: the line it would have logged was not in the log,
+  and no error was logged either. The code and its two tests were removed
+  again.
+
+#### D123. The Run button: one state per test, and it always comes back
+
+Bilal Suboor decided on 2026-12-31 that the button must come back after a
+failed run.
+
+- While a run is in progress, the button of that test says "Running..." and is
+  disabled. The buttons of other tests stay usable. Before this piece, one run
+  disabled every Run button.
+- The button comes back when the run ends in any way: a pass, a failure, a
+  refusal by the API, a lost connection or a timeout. This is one `finally`
+  block in `TestsPage.jsx`.
+- The list is loaded again at once, not after 3 seconds (003, gap 13).
+- A line above the table says what happened: "db-check passed in 23 ms.",
+  "db-check failed: (the reason)", or the message of the API. A note is shown
+  under it. The line has a Dismiss button, and starting the test again removes
+  it. Before this piece, a failed run showed nothing.
+- In the table, a result without a latency, such as a failed one, shows the
+  time only. The first version showed "- ms -" in front of it.
+- The run-now call waits 65 seconds, not the 15 seconds of the other calls.
+  `Probe:TimeoutSeconds` can be up to 60 (D77), and a result that arrives must
+  not be reported as an error. See L8 for what this does not solve.
+- When the wait ends anyway, the line says that the result may still have been
+  saved, and the list is loaded again.
+- Cons: the state is in the page. A second browser tab shows the button as
+  usable during a run, and a click there gets the 409 of D118. Loading the
+  page again during a run closes the connection, which cancels the run and
+  saves nothing (D122). Bilal Suboor found this in his own check.
+
+#### D124. The error message and the note are shown, cut short, as plain text
+
+Bilal Suboor decided this on 2026-12-31.
+
+- Tests table, "Last Result" cell: under the latency and the time, the error
+  message of a failing result, and the note of a result that has one.
+- Dashboard tile: the note, under the "Last:" line. The error message was
+  already there.
+- The line after a run shows the whole text.
+- A text of more than 90 characters is cut, and ends with three dots. In the table a "Show all"
+  button shows the whole text, and "Show less" cuts it again. A dashboard tile
+  is itself a button and cannot hold another one, so a cut text ends with
+  "(select the tile to read all)" and selecting the tile shows the whole text.
+- **Plain text only.** These texts come from the server that was tested. They
+  are given to React as text, which shows them as text. `dangerouslySetInnerHTML`
+  is not used anywhere in the web client. A test renders a text with an `<img>`
+  and a `<script>` tag and checks that both are shown as characters.
+- The History dialog is not part of this. Its endpoint belongs to feature 005
+  and does not exist yet (003, gap 14). It will need a Note column (G4).
+
+#### D125. Result times are shown in fixed BC time
+
+Agreed before building. It matches D59 of feature 003.
+
+- The format is `2026-12-31 12:09:41 BC time`. The date is always shown,
+  because the latest result of a daily test can be from yesterday.
+- `bcTime.js` moves the time by the one offset constant of the web client
+  (`BC_UTC_OFFSET_MINUTES`) and reads the UTC fields. The time zone of the
+  browser is never used. Tests run it with the computer set to five different
+  time zones and expect the same text.
+- Three places changed: the tests table, the History dialog and the dashboard
+  tile. The table showed the time without a date before.
+- Storage stays in UTC, and the API still sends UTC.
+
+#### D126. The list of tests carries the note of the latest result
+
+- `NetworkTestResultSummaryDto`, from feature 003, has one new field at its
+  end, `Note`. Nothing was removed or renamed.
+- Why: the table and the dashboard read the latest result from the list of
+  tests, and had no other way to get the note.
+
+#### D127. The layout of the table of tests
+
+Bilal Suboor asked for this on 2026-12-31, after his own check: the Last Result
+column was so narrow that words broke in the middle and the row of the SSO
+test was very tall, while the Actions column had unused space.
+
+- Last Result has a minimum width of 17rem. The latency and the time are one
+  line that never wraps.
+- The error message and the note break between words. A word is broken only
+  when it is longer than the column. A long word does not make the column
+  wider, so it cannot stretch the table.
+- The cause of the first layout: the text used `overflow-wrap: anywhere`, which
+  lets the browser count every letter as a place to break when it sizes a
+  column, so the column shrank to almost nothing. It now uses `break-word`.
+- The five buttons take two lines, three and then two. In one line they need
+  about 400 pixels, which the page does not have beside the other seven
+  columns: its content is at most 1232 pixels wide.
+- The cells of this table have 10 pixels at each side, not 16, to make room.
+- When the window is too narrow for the table, the table scrolls sideways
+  inside its own box. The columns are not crushed, and the rest of the page
+  does not scroll sideways.
+- Cons: below about 1250 pixels of window width, the Actions column is reached
+  by scrolling sideways.
+- Rejected, all five buttons in one line: the table would scroll sideways on
+  every screen.
+- Rejected, a fixed table layout with a width per column: host names and test
+  names differ too much in length for fixed widths.
+- Checked by the AI with screenshots from headless Edge of the running page,
+  with the three default tests, at window widths of 1920, 1280, 1000 and 480
+  pixels. A row with a word of about 300 letters was checked with a copy of the
+  table's HTML and the real stylesheet, because that needs a result that the
+  developer's database does not have. The sideways scroll itself cannot be
+  seen in a still picture: the pictures show that the table is cut at the edge
+  of its box and that the page keeps its width.
+
+### How to check it
+
+```powershell
+dotnet build HNW.sln
+dotnet test HNW.sln
+cd src/HNW.WebClient
+npm test
+npm run build
+```
+
+Expect 477 passing .NET tests: 442 from before and 35 new ones. Expect 159
+passing web tests: 114 from before and 45 new ones.
+
+`npm test` must be started from a path with an upper-case drive letter, such as
+`C:\Users\...`. From Git Bash with `/c/Users/...`, every test file fails with
+"Cannot read properties of undefined (reading 'config')". This is a problem of
+the test tool on Windows, not of the tests.
+
+`npm run lint` cannot run: the web client has no ESLint configuration file
+(G3).
+
+For this piece the AI ran on the developer machine, not in a cloud workspace.
+
+Checked on the developer machine (Windows, .NET SDK 10.0.405) by the AI on
+2026-12-31:
+
+- All 477 .NET tests pass, three times in a row.
+- All 159 web tests pass, and `npm run build` succeeds.
+- The endpoint, with real HTTP calls. The API ran on port 5299 against a
+  throwaway `mariadb:10.11` container on port 3307, with the limit set to 2.
+  The container was removed afterwards, and the developer's own database was
+  not used. The targets were local, plus `192.0.2.1` and `192.0.2.2`, which
+  never answer, to hold a run open for 10 seconds.
+
+| Call | Answer |
+|------|--------|
+| A TCP test to an open local port | 200, `isSuccess` true, 3 ms |
+| A TCP test to a closed local port | 200, `isSuccess` false, "Connection refused by 127.0.0.1 on port 1." |
+| An id that no test has | 404 |
+| A disabled test | 400, with the message |
+| The same test again while its first run was held open | 409, "This test is already running.", in 14 ms |
+| A third test while two runs were held open | 429, with the limit of 2 in the message |
+| The third test again after the two had ended | 200 |
+| A deleted test | 404 |
+| A run abandoned by the caller after 2 seconds | No result saved, no error in the log, and the same test could be run again at once |
+| An HTTP test to a local server that answers 302 | 200, `isSuccess` true, `statusCode` 302, and the security gateway note. The list of tests then carried the same note. |
+| `GET` on the address | 405 |
+
+Checked on Linux by the AI on 2026-12-31 (the `mcr.microsoft.com/dotnet/sdk:10.0`
+image in Podman, .NET SDK 10.0.405, on a read-only copy of the repo):
+
+- All 477 .NET tests pass, three times in a row.
+- The run-now tests were also run against 30 deliberately broken versions of
+  the new C# code, one fault at a time. Among them: a disabled test runs, a
+  deleted and disabled test answered as 400, the place in the gate never given
+  back, a second run of one test allowed, the limit not enforced or off by
+  one, the limit checked before the test, an edited target answered as 404, a
+  field of the result not returned, the 409 or the 429 answered as 500,
+  another route or HTTP method, and the note missing from the list of tests.
+  All 30 made at least one test fail.
+
+
+Checked on Windows by the AI, on a copy of the web client:
+
+- The web tests were run against 31 deliberately broken versions of the new
+  JavaScript, one fault at a time. Among them: the browser's time zone used
+  for the hours or for the date, the offset added the wrong way, the label left
+  out, a text of exactly 90 characters cut, a failure shown as a pass, a
+  latency of 0 left out, the note dropped, a timeout not recognised, the wrong
+  test removed from the running tests, and the server's text set as HTML. All
+  31 made at least one test fail.
+
+**Not covered by any automated test**: the Run button itself, the line above
+the table, and the click on "Show all". The repo has no setup for testing a
+React page in a browser, and adding one means new packages (G5). What the
+button does was put into small functions that are tested (`resultText.js`),
+and the rest is checked by hand with the list below.
+
+#### Checking the button by hand
+
+Start the API and the web client, and open the Network Tests page.
+
+1. **A test that passes.** Add a TCP Port test for `127.0.0.1`, port 3306 (the
+   local MariaDB). Click Run. The button says "Running..." and is disabled, then
+   comes back. A green line says "... passed in N ms." The row shows the
+   latency and a time that ends in "BC time".
+2. **A test that fails.** Add a TCP Port test for `127.0.0.1`, port 1. Click
+   Run. A red line says "... failed: Connection refused by 127.0.0.1 on port
+   1." The button is back, and a second click runs the test again. The row
+   shows the same reason in red under the time.
+3. **A test with a note.** Add an HTTP Endpoint test for `github.com`, port 80.
+   Click Run. The green line has a second line that starts with "Note:". The
+   row shows the note cut short with "Show all", and "Show all" shows the whole
+   text.
+4. **Many clicks.** Add a TCP Port test for `192.0.2.1`, port 81, which takes
+   10 seconds to fail. Click Run. The button cannot be clicked again while it
+   says "Running...". The Run buttons of the other tests still work.
+5. **Already running.** Open the page in a second browser tab. Click Run for
+   the test of step 4 in the first tab, then click its Run button in the
+   second tab while the first still says "Running...". The second tab shows a
+   red line, "This test is already running.", and its button comes back. Do
+   not load the first tab again for this: that closes its connection, which
+   cancels the run (D122), so there is nothing left to collide with.
+6. **A disabled test.** Disable a test. Its Run button is disabled.
+7. **The API is down.** Stop the API and click Run. A red line says that the
+   API could not be reached, and the button comes back.
+8. **BC time.** Compare the time in a row with the clock: it is UTC minus 7
+   hours, whatever time zone the computer is set to.
+9. **The dashboard.** The tile of the test of step 3 shows the note, cut short.
+   Selecting the tile shows the whole note.
+
+Checked by Bilal Suboor on the developer machine (Windows) on 2026-12-31, by
+hand in the browser: the three default tests pass from the Run button and
+their BC times are right. A pass, a failure, a note with "Show all", "already
+running" from a second tab, and a stopped API all behave as described, and the
+button always comes back. The layout of D127 looks right.

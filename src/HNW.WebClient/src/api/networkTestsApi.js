@@ -100,9 +100,19 @@ export const toggleNetworkTest = async (id) => {
   return data;
 };
 
-// triggers an immediate probe run outside of schedule
+// How long the page waits for a run-now. The API setting Probe:TimeoutSeconds
+// can be up to 60, so this call waits longer than the 15 seconds of the others.
+export const RUN_NOW_TIMEOUT_MS = 65_000;
+
+// Runs one test now, outside its schedule, and returns the stored result:
+// { id, isSuccess, latencyMs, statusCode, errorMessage, note, executedAt, location, stateChanged }.
+// A probe that failed is a normal answer with isSuccess false.
+// The API answers 404 (deleted), 400 (disabled), 409 (already running, or
+// edited while it ran) or 429 (too many runs at once) when it does not run.
 export const runNetworkTestNow = async (id) => {
-  const { data } = await client.post(`/api/network-tests/${id}/run-now`);
+  const { data } = await client.post(`/api/network-tests/${id}/run-now`, null, {
+    timeout: RUN_NOW_TIMEOUT_MS,
+  });
   return data;
 };
 

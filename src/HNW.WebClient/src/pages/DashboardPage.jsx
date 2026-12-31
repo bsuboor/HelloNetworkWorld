@@ -8,12 +8,18 @@
  * trendline charts (on tile click), and a state changes timeline.
  * Auto-refreshes every 60 seconds via TanStack Query refetchInterval.
  * AI-assisted: dashboard layout scaffold; reviewed and directed by Ryan Loiselle.
+ *
+ * Modified December 2026 by Bilal Suboor with Claude (feature 004): a tile
+ * shows the time of the latest result in fixed BC time, its note, and a long
+ * error message or note cut short until the tile is selected.
  */
 
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { getNetworkTests, getTestResultSummary } from '../api/networkTestsApi.js';
+import { formatBcTime } from '../utils/bcTime.js';
+import { shortenText } from '../utils/resultText.js';
 
 // ── BC GOV COLOUR PALETTE ────────────────────────────────────────────────────
 const COLOUR_PASS    = '#2E8540'; // BC Gov green
@@ -88,6 +94,15 @@ function SummaryCard({ label, value, colour = COLOUR_NAVY }) {
   );
 } // end SummaryCard
 
+// A long error message or note is cut short on a tile. The tile is a button, so
+// it cannot hold a "Show all" button of its own: selecting the tile shows the
+// whole text. The text is plain text from the tested server, never HTML.
+const tileText = (text, isSelected) => {
+  if (isSelected) return text;
+  const short = shortenText(text);
+  return short.isShortened ? `${short.text} (select the tile to read all)` : short.text;
+};
+
 function TestTile({ test, isSelected, onClick }) {
   const result  = test.latestResult;
   const status  = !result ? 'pending' : result.isSuccess ? 'pass' : 'fail';
@@ -111,9 +126,17 @@ function TestTile({ test, isSelected, onClick }) {
       </div>
       {result && (
         <div className="hnw-test-tile__last-check">
-          Last: {new Date(result.executedAt).toLocaleString()}
+          Last: {formatBcTime(result.executedAt)}
           {result.latencyMs != null && <span> · {result.latencyMs}ms</span>}
-          {result.errorMessage && <span className="hnw-test-tile__error"> · {result.errorMessage}</span>}
+          {result.errorMessage && (
+            <span className="hnw-test-tile__error"> · {tileText(result.errorMessage, isSelected)}</span>
+          )}
+        </div>
+      )}
+      {/* what the latest result proves less than usual (feature 004) */}
+      {result?.note && (
+        <div className="hnw-test-tile__note">
+          <strong>Note: </strong>{tileText(result.note, isSelected)}
         </div>
       )}
       {test.policyStatus === 'PrPending' && (

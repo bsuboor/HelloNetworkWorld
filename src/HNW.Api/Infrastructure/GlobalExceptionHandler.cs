@@ -6,7 +6,11 @@
  *
  * Global exception handler that maps domain exceptions to RFC 7807 ProblemDetails responses.
  * Catches NotFoundException (404), ForbiddenException (403), BadRequestException (400),
- * UnauthorizedException (401). All other exceptions return 500.
+ * UnauthorizedException (401), ConflictException (409), TooManyRequestsException (429).
+ * All other exceptions return 500.
+ *
+ * Modified December 2026 by Bilal Suboor with Claude (feature 004): 409 and 429
+ * for the run-now endpoint.
  * AI-assisted: exception handler scaffolding; reviewed and directed by Ryan Loiselle.
  */
 
@@ -29,6 +33,8 @@ public class GlobalExceptionHandler(ILogger<GlobalExceptionHandler> logger) : IE
             ForbiddenException  => (StatusCodes.Status403Forbidden,      "Forbidden"),
             BadRequestException => (StatusCodes.Status400BadRequest,     "Bad Request"),
             UnauthorizedException => (StatusCodes.Status401Unauthorized, "Unauthorized"),
+            ConflictException   => (StatusCodes.Status409Conflict,       "Conflict"),
+            TooManyRequestsException => (StatusCodes.Status429TooManyRequests, "Too Many Requests"),
             _                   => (StatusCodes.Status500InternalServerError, "Internal Server Error")
         };
 
@@ -55,3 +61,5 @@ public class NotFoundException(string message) : Exception(message);
 public class ForbiddenException(string message) : Exception(message);
 public class BadRequestException(string message) : Exception(message);
 public class UnauthorizedException(string message) : Exception(message);
+public class ConflictException(string message) : Exception(message);
+public class TooManyRequestsException(string message) : Exception(message);

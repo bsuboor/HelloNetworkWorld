@@ -7,6 +7,9 @@
  * Thin HTTP controller for network test definition CRUD.
  * Delegates all business logic to INetworkTestService.
  * AI-assisted: controller scaffolding; reviewed and directed by Ryan Loiselle.
+ *
+ * Modified December 2026 by Bilal Suboor with Claude (feature 004): the
+ * run-now endpoint, which delegates to INetworkTestRunNowService.
  */
 
 using HNW.Api.DTOs;
@@ -17,7 +20,7 @@ namespace HNW.Api.Controllers;
 
 [ApiController]
 [Route("api/network-tests")]
-public class NetworkTestsController(INetworkTestService service) : ControllerBase
+public class NetworkTestsController(INetworkTestService service, INetworkTestRunNowService runNow) : ControllerBase
 {
     // ── QUERIES ──────────────────────────────────────────────────────────────
 
@@ -73,6 +76,19 @@ public class NetworkTestsController(INetworkTestService service) : ControllerBas
     {
         var updated = await service.ToggleAsync(id, ct);
         return Ok(updated);
+    }
+
+    // ── RUN NOW ──────────────────────────────────────────────────────────────
+
+    // Runs the probe of one test now, outside its schedule, and returns the stored
+    // result (FR-004-07). A probe that failed is still 200, with isSuccess false.
+    // 404: unknown or deleted test. 400: disabled test. 409: this test is already
+    // being run, or was edited while it ran. 429: too many run-now requests at once.
+    [HttpPost("{id:guid}/run-now")]
+    public async Task<IActionResult> RunNow(Guid id, CancellationToken ct)
+    {
+        var result = await runNow.RunAsync(id, ct);
+        return Ok(result);
     }
 
 } // end NetworkTestsController

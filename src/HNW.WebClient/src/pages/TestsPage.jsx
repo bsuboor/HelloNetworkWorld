@@ -16,6 +16,12 @@
  * the form and table now match the API contract (destination, latestResult,
  * 5-field cron, optional port) and show validation errors from the API.
  * The schedule is built with the CronBuilder component (FR-003-08).
+ *
+ * Modified December 2026 by Bilal Suboor with Claude (feature 004):
+ * the Run button shows "Running…" for its own test only, comes back when the
+ * run ends in any way, and a line above the table says what happened. The
+ * table shows the error message or the note of the latest result, and result
+ * times are in fixed BC time.
  */
 
 import { useState } from "react";
@@ -28,8 +34,20 @@ import {
   toggleNetworkTest,
   runNetworkTestNow,
   getTestResults,
+  RUN_NOW_TIMEOUT_MS,
 } from "../api/networkTestsApi";
 import CronBuilder from "../components/CronBuilder.jsx";
+import ExpandableText from "../components/ExpandableText.jsx";
+import { formatBcTime } from "../utils/bcTime.js";
+import {
+  RUN_ERROR,
+  RUN_PASSED,
+  latencyAndTime,
+  runErrorMessage,
+  runResultMessage,
+  withRunning,
+  withoutRunning,
+} from "../utils/resultText.js";
 
 // ── Constants ──────────────────────────────────────────────────────────────
 
@@ -287,7 +305,7 @@ function HistoryModal({ test, onClose }) {
               <tbody>
                 {results.map((r) => (
                   <tr key={r.id}>
-                    <td>{new Date(r.executedAt).toLocaleString()}</td>
+                    <td>{formatBcTime(r.executedAt)}</td>
                     <td>
                       <span className={`hnw-badge hnw-badge--${r.passed ? "pass" : "fail"}`}>
                         {r.passed ? "Pass" : "Fail"}
@@ -333,12 +351,34 @@ export default function TestsPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["network-tests"] }),
   });
 
-  const runNowMutation = useMutation({
-    mutationFn: runNetworkTestNow,
-    onSuccess: () => {
-      setTimeout(() => queryClient.invalidateQueries({ queryKey: ["network-tests"] }), 3000);
-    },
-  });
+  // ids of the tests whose run-now is in progress; each has its own disabled button
+  const [runningIds, setRunningIds] = useState([]);
+  // what the last run of each test did: { [testId]: { kind, text, note } }
+  const [runMessages, setRunMessages] = useState({});
+
+  // Runs one test now. The button of this test is disabled until the run ends.
+  // The finally block gives the button back after a pass, a failure, a refusal
+  // by the API and a lost connection alike, so the user can always try again.
+  const handleRunNow = async (test) => {
+    setRunningIds((ids) => withRunning(ids, test.id));
+    setRunMessages(({ [test.id]: _previous, ...others }) => others);
+
+    let message;
+    try {
+      message = runResultMessage(test.name, await runNetworkTestNow(test.id));
+    } catch (error) {
+      message = runErrorMessage(test.name, error, apiErrorMessage(error), RUN_NOW_TIMEOUT_MS);
+    } finally {
+      setRunningIds((ids) => withoutRunning(ids, test.id));
+      // load the list at once: it shows the new result, or that the test is gone
+      queryClient.invalidateQueries({ queryKey: ["network-tests"] });
+    }
+    setRunMessages((messages) => ({ ...messages, [test.id]: message }));
+  };
+
+  // removes the line of one test from above the table
+  const dismissRunMessage = (testId) =>
+    setRunMessages(({ [testId]: _dismissed, ...others }) => others);
 
   const handleDelete = (test) => {
     if (!window.confirm(`Delete "${test.name}"? It will stop running and disappear from this list.`)) return;
@@ -378,8 +418,34 @@ export default function TestsPage() {
         </div>
       )}
 
+      {/* what the Run button did, one line per test; texts are plain text, never HTML */}
+      <div aria-live="polite">
+        {Object.entries(runMessages).map(([testId, message]) => (
+          <div
+            key={testId}
+            className={`hnw-alert hnw-alert--${message.kind === RUN_PASSED ? "success" : "error"} hnw-run-message`}
+            role={message.kind === RUN_ERROR ? "alert" : "status"}
+          >
+            <div>
+              <div>{message.text}</div>
+              {message.note && <div className="hnw-run-message__note"><strong>Note: </strong>{message.note}</div>}
+            </div>
+            <button
+              type="button"
+              className="hnw-link-button"
+              onClick={() => dismissRunMessage(testId)}
+              aria-label={`Dismiss: ${message.text}`}
+            >
+              Dismiss
+            </button>
+          </div>
+        ))}
+      </div>
+
       {tests.length > 0 && (
-        <table className="hnw-table">
+        /* a narrow window scrolls the table sideways; its columns are not crushed */
+        <div className="hnw-table-scroll">
+        <table className="hnw-table hnw-table--tests">
           <thead>
             <tr>
               <th>Name</th>
@@ -389,7 +455,7 @@ export default function TestsPage() {
               <th>Status</th>
               <th>Last Result</th>
               <th>Network Policy</th>
-              <th style={{ textAlign: "right" }}>Actions</th>
+              <th className="hnw-table__actions" style={{ textAlign: "right" }}>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -408,10 +474,25 @@ export default function TestsPage() {
                     {STATUS_LABELS[statusOf(t)]}
                   </span>
                 </td>
-                <td style={{ fontSize: "0.8125rem" }}>
-                  {t.latestResult
-                    ? `${t.latestResult.latencyMs ?? "—"} ms — ${new Date(t.latestResult.executedAt).toLocaleTimeString()}`
-                    : "—"}
+                <td className="hnw-table__result" style={{ fontSize: "0.8125rem" }}>
+                  {/* latency and time stay on one line; without a latency, the time only */}
+                  <div className="hnw-result-line">
+                    {t.latestResult
+                      ? latencyAndTime(t.latestResult.latencyMs, formatBcTime(t.latestResult.executedAt))
+                      : "—"}
+                  </div>
+                  {/* why the latest result failed, cut short when it is long */}
+                  {t.latestResult && !t.latestResult.isSuccess && t.latestResult.errorMessage && (
+                    <div className="hnw-result-detail hnw-result-detail--error">
+                      <ExpandableText text={t.latestResult.errorMessage} />
+                    </div>
+                  )}
+                  {/* what the latest result proves less than usual (feature 004) */}
+                  {t.latestResult?.note && (
+                    <div className="hnw-result-detail">
+                      <ExpandableText text={t.latestResult.note} label="Note" />
+                    </div>
+                  )}
                 </td>
                 <td>
                   {t.policyStatus === "PrPending" && t.policyPrUrl ? (
@@ -431,16 +512,17 @@ export default function TestsPage() {
                     </span>
                   )}
                 </td>
-                <td>
+                <td className="hnw-table__actions">
                   <div className="flex flex-gap" style={{ justifyContent: "flex-end" }}>
                     <button
                       className="btn-secondary"
                       style={{ padding: "4px 10px", fontSize: "0.8125rem" }}
-                      onClick={() => runNowMutation.mutate(t.id)}
-                      disabled={!t.isEnabled || runNowMutation.isPending}
-                      title="Run test now"
+                      onClick={() => handleRunNow(t)}
+                      disabled={!t.isEnabled || runningIds.includes(t.id)}
+                      aria-busy={runningIds.includes(t.id)}
+                      title={t.isEnabled ? "Run test now" : "Enable the test to run it"}
                     >
-                      Run
+                      {runningIds.includes(t.id) ? "Running…" : "Run"}
                     </button>
                     <button
                       className="btn-secondary"
@@ -476,6 +558,7 @@ export default function TestsPage() {
             ))}
           </tbody>
         </table>
+        </div>
       )}
 
       {showForm && (

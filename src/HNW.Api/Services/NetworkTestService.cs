@@ -305,7 +305,8 @@ public class NetworkTestService(
                 IsSuccess:    last.IsSuccess,
                 LatencyMs:    last.LatencyMs,
                 ErrorMessage: last.ErrorMessage,
-                ExecutedAt:   last.ExecutedAt
+                ExecutedAt:   last.ExecutedAt,
+                Note:         last.Note
             )
         );
 

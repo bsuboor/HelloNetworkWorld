@@ -543,3 +543,90 @@ body {
   font-size: 0.875rem;
   margin-top: 6px;
 }
+
+/* ── Run button and result texts (feature 004) ───────────────────────────── */
+/* A button that looks like a link: "Show all", "Show less", "Dismiss" */
+.hnw-link-button {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #1a5a96;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.hnw-link-button:focus-visible {
+  outline: 2px solid #003366;
+  outline-offset: 2px;
+}
+
+/* A wide table scrolls sideways inside this box when the window is narrow */
+.hnw-table-scroll {
+  overflow-x: auto;
+}
+
+/* The Last Result column: wide enough to read a sentence */
+.hnw-table__result {
+  min-width: 17rem;
+}
+
+/* The table of tests has eight columns, so its cells have less space at the sides */
+.hnw-table--tests thead th,
+.hnw-table--tests tbody td {
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+/* The Actions column: the five buttons take two lines, three and then two
+   (Run, History, Edit, then Disable, Delete). The minimum width is on the row
+   of buttons, not on the cell: a browser can make a cell narrower than its
+   minimum width, but never narrower than what is inside it. */
+.hnw-table__actions .flex {
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 12.5rem;
+}
+
+/* Latency and time of the latest result, always on one line */
+.hnw-result-line {
+  white-space: nowrap;
+}
+
+/* The error message or note under the latest result of a test.
+   Lines break between words. Only a word longer than the column is broken.
+   "width: 0" with "min-width: 100%" makes the text as wide as its column
+   without making the column wider, so one long word cannot stretch the table. */
+.hnw-result-detail {
+  color: #6b6b6b;
+  margin-top: 4px;
+  width: 0;
+  min-width: 100%;
+  overflow-wrap: break-word;
+}
+
+.hnw-result-detail--error {
+  color: #8c0a16;
+}
+
+/* The line above the table that says what the Run button did */
+.hnw-run-message {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+
+.hnw-run-message__note {
+  margin-top: 4px;
+}
+
+/* The note of the latest result on a dashboard tile */
+.hnw-test-tile__note {
+  color: #6b6b6b;
+  font-size: 0.8125rem;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
