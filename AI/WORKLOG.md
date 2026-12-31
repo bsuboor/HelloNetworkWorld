@@ -225,6 +225,9 @@ design decision recorded.
 - Push 9: cron schedule builder (`CronBuilder.jsx`, `utils/cronSchedule.js`), BC time or UTC
   entry, Vitest 3.2.7 added
 - Push 10: decision log wrap-up and these AI tracking files
+- Push 11 (2026-12-31): Vitest 3.2.7 to 5.1.2; vite, axios and react-router-dom patched within
+  their major versions; `npm audit fix` without `--force`. `npm audit` went from 24 findings to 2.
+  The 2 left need React Router 7, which is a separate commit
 
 ### How the work was checked
 - The AI workspace could not download the .NET SDK or NuGet packages, so no C# was compiled there
@@ -254,8 +257,8 @@ See `AI/COMMIT_INFO.txt` (Session 4) or the table at the end of
 - Not fixed, found during this session: the web client always calls `http://localhost:5200`
   because the API client reads its config before `/config.json` loads; header and dashboard
   class names that `index.css` does not define; a NU1902 warning for MySqlConnector 2.4.0
-- `npm audit` reports 24 findings in the web client (4 critical, 12 high), none reviewed.
-  21 were already on `main`. 3 came in with Vitest 3.2.7 in push 9, including 2 critical
+- `npm audit` reported 24 findings in the web client at push 9 (4 critical, 12 high). 21 were
+  already on `main`. 3 came in with Vitest 3.2.7 in push 9. Push 11 brought the count to 2
 - CI does not run the web client's unit tests. No workflow file was changed
 - `AI/nextSteps.md` was not updated
 - Next: feature 004 (execution engine), then 005 (reporting), then the rest of 002

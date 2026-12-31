@@ -1343,6 +1343,7 @@ The web client had no test runner. `npm test` now runs `vitest run`.
   That means checking that Vitest 5 installs cleanly with npm, that `npm ci`
   accepts the lock file, and that the developer machine has Node 22.12 or
   later. See gap 25 in the summary.
+- **Resolved in push 11 (D71).** Vitest was moved to 5.1.2.
 - **CI does not run these tests.** `build-and-test.yml` runs `npm ci` and
   `npm run build` for the front end, and nothing else. No workflow file was
   changed. To run them in CI, someone with access to the workflows would add
@@ -1374,6 +1375,183 @@ Expect 114 tests. Then in the browser, on the tests page:
 
 ---
 
+## Push 11: dependency security updates in the web client
+
+**Commit**: `chore(003): update Vitest to 5.1.2 and clear npm audit findings in the web client`
+
+This entry was added after the summary below was first written, so pushes 10
+and 11 are out of order in time: push 10 is the wrap-up commit, and this push
+follows it.
+
+### What was built
+
+| File | Change |
+|------|--------|
+| `src/HNW.WebClient/package.json` | Four version ranges raised (table below). |
+| `src/HNW.WebClient/package-lock.json` | Updated by `npm install` for those four packages, then by `npm audit fix` for packages the project does not depend on directly. |
+
+| Package | Kind | Before | After | Major upgrade? |
+|---------|------|--------|-------|----------------|
+| `vitest` | dev | `^3.2.7` (3.2.7) | `^5.1.2` (5.1.2) | Yes, 3 to 5 |
+| `vite` | dev | `^6.0.0` (6.4.1) | `^6.4.6` (6.4.6) | No |
+| `axios` | runtime | `^1.7.7` | `^1.23.0` (1.23.0) | No |
+| `react-router-dom` | runtime | `^6.26.0` | `^6.30.6` (6.30.6) | No |
+
+No source file changed. No `--force` and no `--legacy-peer-deps` was used.
+`npm audit fix` changed only the lock file: 33 indirect packages moved to
+newer versions inside the ranges their parents already allow, and 1 was
+added. `package.json` was not touched by it.
+
+`npm audit` before and after:
+
+| | Total | Critical | High | Moderate | Low |
+|---|-------|----------|------|----------|-----|
+| `main`, before any of this work | 21 | 2 | 12 | 6 | 1 |
+| After push 9 (Vitest 3.2.7 added) | 24 | 4 | 12 | 7 | 1 |
+| After the four direct updates | 15 | 1 | 9 | 4 | 1 |
+| After `npm audit fix`, the state of this push | 2 | 0 | 1 | 1 | 0 |
+
+Cleared by the four direct updates: `vitest`, `tinypool`, `@vitest/mocker`,
+`vite`, `axios`, `follow-redirects`, `form-data`, `picomatch` and
+`@remix-run/router`.
+
+Cleared by `npm audit fix`: `cross-spawn` (the last critical),
+`brace-expansion`, `browserslist`, `flatted`, `js-yaml`, `lodash`, `nanoid`,
+`postcss`, `source-map-js`, `@humanfs/node`, `baseline-browser-mapping`,
+`semver` and `@babel/core`.
+
+Still open: `react-router` (high) and `react-router-dom` (moderate). See D73.
+No new finding was introduced at either step.
+
+### Why it was built this way
+
+`npm audit` was first run during the wrap-up. It showed that push 9 had added
+three findings with Vitest 3.2.7, two of them critical, and that three direct
+dependencies had fixes available without a major upgrade (D70 correction).
+
+### Decisions
+
+#### D71. Vitest 5.1.2 replaces 3.2.7
+
+This reverses the version choice in D70.
+
+- Pros: it clears all three findings that push 9 introduced. Unlike Vitest 4,
+  it installed with npm 10.9.9 without any flag.
+- Cons: Vitest 5.1.2 requires Node `^22.12.0`, `^24.0.0` or `>=26.0.0`.
+  - The developer machine has Node 26.15.1, which qualifies.
+  - `build-and-test.yml` asks for Node `"22"` and `Containerfile.frontend`
+    uses `node:22-alpine`. Both are floating labels. Neither names a version
+    below 22.12, and both currently resolve to a later 22.x release. Neither
+    guarantees 22.12 or later in writing. Neither file was changed.
+  - The Containerfile runs `npm ci`, which installs Vitest although the image
+    build never runs it.
+- Rejected, stay on Vitest 3: two critical findings would remain.
+- Rejected, remove Vitest: the schedule logic would lose its 114 tests.
+
+#### D72. The minimum versions were raised in `package.json`, not only in the lock file
+
+- Pros: a fresh install can never select one of the vulnerable versions, even
+  if the lock file is regenerated. `vite ^6.4.6` also satisfies Vitest 5,
+  which needs Vite 6.4.0 or later.
+- Cons: four lines of `package.json` changed where a lock-only update would
+  have changed none.
+
+#### D73. `react-router-dom` stays on version 6, so two findings remain
+
+6.30.6 is the newest 6.x release. It clears the `@remix-run/router` finding.
+Two findings stay open: `react-router` (high) and `react-router-dom`
+(moderate, only because it depends on `react-router`).
+
+Four advisories sit behind them:
+
+| Advisory | Severity | Fixed from |
+|----------|----------|------------|
+| Slow regular expression (ReDoS) in `matchPath` and `matchRoutes` trailing-slash handling | High | 7.18.3 |
+| Open redirect via a backslash in `<Link>` and `useNavigate` | Moderate | 7.18.0 |
+| Open redirect via a tab character in `redirect()` paths | Moderate | 7.18.3 |
+| Constructor injection in server-side rendering hydration | Moderate | 7.18.0 |
+
+- No 6.x release fixes them. The first fixed release is 7.18.3, and npm
+  suggests 7.18.8. That is a major upgrade.
+- The open Dependabot branch for this package targets 7.13.1, which is still
+  affected. Merging it would not clear these findings.
+- Pros of staying on 6 in this commit: no breaking change to routing code
+  inside a security patch commit.
+- Cons: one high and one moderate finding stay open in a runtime dependency
+  that ships in the built site.
+
+How the app uses React Router today, checked by searching the web client:
+
+- It imports only `BrowserRouter`, `Routes`, `Route` and `NavLink`.
+- The three `NavLink` targets are fixed strings: `/`, `/tests` and `/docs`.
+- It does not use `useNavigate`, `<Navigate>`, `redirect()`, loaders, data
+  routers or server-side rendering. No link or redirect made with React
+  Router takes its address from user input.
+- So the three moderate advisories concern functions the app does not call,
+  or calls only with fixed strings.
+- The high one is about matching a URL against the routes, which `Routes`
+  does with whatever address the visitor opens. A crafted address could slow
+  down that visitor's own browser tab. The exact conditions were not tested.
+
+Plain HTML links that take their address from data, also checked:
+
+- `policyPrUrl` (dashboard and tests page) is written only by the server. No
+  request field sets it, and it is always empty until feature 007.
+- `link.url` (docs page) comes from `GET /api/reference-links`. Today those
+  rows come only from seed data, because that controller has no create or
+  update endpoint.
+- Rule for feature 002: once links can be created through the API, a link's
+  URL is user input shown as a clickable address. It must be checked on the
+  server (https only, as NFR-002-02 requires) before it is stored.
+
+#### D74. `npm audit fix` was run, without `--force`
+
+After the four direct updates, 13 findings remained in packages the project
+does not depend on directly, including one critical (`cross-spawn`). It was
+first tried on a scratch copy, where it left only the two React Router
+findings, and the lock file was copied into the repository after `npm ci`,
+the tests and the build passed.
+
+- Pros: every finding that can be fixed without a breaking change is fixed.
+  The command only moves indirect packages to versions their parents already
+  accept, so `package.json` does not change.
+- Cons: 33 indirect packages changed version in one step, and none was
+  reviewed one by one. Most are build and lint tools. The evidence that
+  nothing broke is `npm ci`, 114 passing tests, a passing build and a manual
+  check of the pages.
+- Rejected, `npm audit fix --force`: it would install React Router 7 (D73).
+- Rejected, `overrides` in `package.json` to pin each indirect package: more
+  to maintain, for the same result.
+
+### How to check it
+
+Checked in the AI workspace on Node 22.24.0, using the exact files in this
+commit: a clean `npm ci`, `npm test` (114 tests pass on Vitest 5.1.2),
+`npm run build` and `npm audit`. The developer checked the pages in the
+browser after the four direct updates. The pages should be checked once more
+after `npm audit fix`.
+
+Not checked there: the running app. `axios` and `react-router-dom` are
+runtime dependencies, and a passing build does not prove that requests and
+navigation still work.
+
+```powershell
+cd src\HNW.WebClient
+npm ci
+npm test
+npm run build
+npm audit
+npm run dev
+```
+
+`npm audit` should report 2 findings: `react-router` (high) and
+`react-router-dom` (moderate).
+
+Then open the dashboard, the tests page and the docs page, add a test, and
+confirm the page changes and the API calls still work.
+
+---
+
 ## Feature 003 summary
 
 This section closes the log for feature 003. It has three parts: the status
@@ -1401,7 +1579,7 @@ of each requirement, every known gap in one place, and the commit hashes.
 ### Known gaps in feature 003
 
 Everything that is unfinished, unverified, or different from the spec, in one
-list. Each item names the decision that explains it where there is one.
+list of 51 items. Each item names the decision that explains it where there is one.
 
 #### A. Requirements that cannot be finished inside feature 003
 
@@ -1477,22 +1655,22 @@ list. Each item names the decision that explains it where there is one.
     addresses.
 24. **There is no rate limiting.** `Program.cs` does not configure one,
     although its header comment lists it.
-25. **`npm audit` reports 24 findings in the web client: 4 critical, 12 high,
-    7 moderate and 1 low. None has been reviewed.** Counts are from
-    `npm audit` on 2026-12-31, against this branch's lock file.
-    - 21 of the 24, including 2 critical and all 12 high, are already on
-      `main`. They are not caused by this work.
-    - 3 of the 24 were added in push 9 with Vitest 3.2.7: `vitest`
-      (critical), `tinypool` (critical) and `@vitest/mocker` (moderate). The
-      fix npm suggests for all three is Vitest 5.1.2, a major upgrade. See
-      the correction under D70.
-    - Four direct dependencies have findings: `vite` (critical), `vitest`
-      (critical), `axios` (high) and `react-router-dom` (moderate). npm
-      reports a fix without a major upgrade for `vite`, `axios` and
-      `react-router-dom`.
-    - Vitest and Vite's development server are development tools. They are
-      not part of the built site. Whether any finding can be exploited here
-      has not been assessed.
+25. **React Router must be upgraded to version 7, in its own commit.**
+    `npm audit` reports 2 findings in the web client after push 11, down from
+    24: `react-router` (high) and `react-router-dom` (moderate). Counts are
+    from `npm audit` on 2026-12-31.
+    - To do: upgrade `react-router-dom` to 7.18.3 or later. npm suggests
+      7.18.8. It is a major upgrade, so routing code may need changes.
+    - The open Dependabot branch targets 7.13.1, which is still affected.
+    - Four advisories are behind the two findings: one high (a slow regular
+      expression in route matching) and three moderate. See D73 for the list
+      and for how the app uses React Router today.
+    - No link or redirect in the web client takes its address from user
+      input today (D73). That changes if feature 002 lets users create
+      reference links.
+    - Every other finding was cleared in push 11 (D71, D74). None of the
+      findings, open or cleared, was assessed for whether it could be
+      exploited here.
 
 #### F. Not verified or not tested
 
@@ -1554,6 +1732,9 @@ list. Each item names the decision that explains it where there is one.
 49. **`spec-kitty validate-tasks`** (section 12) was not run.
 50. **`AI/nextSteps.md` was not updated.** Its master list still shows
     feature 003 as not started.
+51. **Vitest 5.1.2 needs Node 22.12 or later** (D71). CI asks for Node `"22"`
+    and the front-end Containerfile uses `node:22-alpine`. Both are floating
+    labels that resolve to a recent 22.x today, but neither states a minimum.
 
 ### Rules that later features must follow
 
@@ -1570,6 +1751,7 @@ These decisions in this log bind features that are not built yet.
 | 004 | `NoOpNetworkTestSchedulerService` is deleted when the real one lands. | D50 |
 | 005 | "Pending first run" is shown without an emoji. | D31 |
 | 005 | The History dialog reads the real field names. | Gap 14 |
+| 002 | A link URL supplied through the API is checked on the server (https only) before it is stored. | D73 |
 | 007 | The policy check method returns quickly and works in its own scope. | D53 |
 | 007 | Tests that stay `Unknown` need a way to be rechecked. | Push 8 notes |
 | 007 | An old pull request can be left open when a target changes. | Push 8 notes |
@@ -1589,10 +1771,11 @@ Branch `feat/003-soft-delete-and-seeding`, on top of `main` at `8d321ba`.
 | 7 | `80ab18f` | feat(003): call a scheduler hook when a test's schedule changes |
 | 8 | `2f3b934` | feat(003): request a network policy check when a test's egress target changes |
 | 9 | `1c39c7f` | feat(003): cron schedule builder with BC time and UTC entry |
-| 10 | not listed | docs(003): wrap up the feature 003 decision log |
+| 10 | `1f9d5b0` | docs(003): wrap up the feature 003 decision log |
+| 11 | not listed | chore(003): update Vitest to 5.1.2 and clear npm audit findings in the web client |
 
-Push 10 is the commit that adds this section. A commit cannot contain its own
-hash, so it is not listed. Find it with:
+Push 11 is the newest commit to change this file. A commit cannot contain its
+own hash, so it is not listed. Find it with:
 
 ```powershell
 git log --oneline -1 -- docs/decisions/003-network-test-config.md
@@ -1600,4 +1783,5 @@ git log --oneline -1 -- docs/decisions/003-network-test-config.md
 
 Totals for pushes 1 to 9: 36 files changed, 5712 lines added, 167 removed.
 Tests at push 9: 147 xUnit tests and 114 Vitest tests, all passing on the
-developer machine.
+developer machine. Push 10 changed documents only. Push 11 changed only
+`package.json` and `package-lock.json` in the web client.

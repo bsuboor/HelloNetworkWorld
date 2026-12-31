@@ -47,6 +47,9 @@
 # Commit: 2f3b934 - feat(003): request a network policy check when a test's egress target changes
 # Commit: 1c39c7f - feat(003): cron schedule builder with BC time and UTC entry
 #   Pushes 1 to 9: 36 files changed, 5712 insertions(+), 167 deletions(-)
-# Commit: (this commit) - docs(003): wrap up the feature 003 decision log
+# Commit: 1f9d5b0 - docs(003): wrap up the feature 003 decision log
+# Commit: (this commit) - chore(003): update Vitest to 5.1.2 and clear npm audit findings in the web client
+#   npm audit in the web client: 24 findings before, 2 after (react-router, react-router-dom).
+#   npm audit fix was run without --force. No --legacy-peer-deps.
 #   A commit cannot record its own hash. Find it with:
-#   git log --oneline -1 -- docs/decisions/003-network-test-config.md
+#   git log --oneline -1 -- src/HNW.WebClient/package-lock.json
