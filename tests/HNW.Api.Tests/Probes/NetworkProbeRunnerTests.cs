@@ -125,7 +125,8 @@ public class NetworkProbeRunnerTests
     private static ProbeHandlerFactory Factory()
     {
         var client = new HttpProbeClient(HttpProbeClient.CreateHandler());
-        return new ProbeHandlerFactory(new TcpProbeHandler(), new HttpProbeHandler(client), new OidcProbeHandler(client));
+        return new ProbeHandlerFactory(
+            new TcpProbeHandler(), new HttpProbeHandler(client), new OidcProbeHandler(client), new DnsProbeHandler());
     }
 
     // these types are only checked by opening a TCP connection
@@ -147,6 +148,13 @@ public class NetworkProbeRunnerTests
     {
         Assert.IsType<HttpProbeHandler>(Factory().GetHandler(NetworkServiceType.HttpEndpoint));
         Assert.IsType<OidcProbeHandler>(Factory().GetHandler(NetworkServiceType.OidcProvider));
+    }
+
+    // DNS has its own probe: a TCP connection would say nothing about a DNS server
+    [Fact]
+    public void Dns_has_its_own_probe()
+    {
+        Assert.IsType<DnsProbeHandler>(Factory().GetHandler(NetworkServiceType.DnsResolve));
     }
 
     // ── SETTINGS ─────────────────────────────────────────────────────────────

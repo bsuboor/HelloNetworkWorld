@@ -118,7 +118,8 @@ public class HttpProbeTests
         using var server = new FakeHttpServer((_, ct) => Task.Delay(Timeout.Infinite, ct));
         var client = server.TrustingClient();
         var runner = new NetworkProbeRunner(
-            new ProbeHandlerFactory(new TcpProbeHandler(), new HttpProbeHandler(client), new OidcProbeHandler(client)),
+            new ProbeHandlerFactory(
+                new TcpProbeHandler(), new HttpProbeHandler(client), new OidcProbeHandler(client), new DnsProbeHandler()),
             Options.Create(new ProbeOptions { TimeoutSeconds = 2 }),
             NullLogger<NetworkProbeRunner>.Instance);
 

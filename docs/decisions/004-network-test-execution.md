@@ -12,12 +12,12 @@ from feature 003, which ended at D74.
 
 ## Start here in a new session
 
-Last updated 2026-12-31, with piece 2. This section and the ones up to "Agreed
+Last updated 2026-12-31, with piece 3. This section and the ones up to "Agreed
 before building" hold everything that was agreed outside the code.
 
 ### Where the work is
 
-Pieces 1 and 2 are done. **Piece 3, the DNS probe, is next.** Nothing calls the
+Pieces 1 to 3 are done. **Piece 4, the NTP and SMTP probes, is next.** Nothing calls the
 probes yet, so no test runs until piece 5.
 
 ### The 10 pieces
@@ -28,9 +28,9 @@ AI's plan, not yet reviewed, and can change when the piece is built.
 | # | Piece | Status | How to check it |
 |---|-------|--------|-----------------|
 | 1 | Probe interface, timeout setting, TCP probe, factory | Done, `8bca00d` | Open port passes, closed port fails |
-| 2 | HTTP and OIDC probes | Done. Find the hash with `git log --oneline` | Status code and latency are returned |
-| 3 | DNS probe | Next | A real lookup passes or fails |
-| 4 | NTP and SMTP probes | Not started | Fake local servers in the tests |
+| 2 | HTTP and OIDC probes | Done, `3755322` | Status code and latency are returned |
+| 3 | DNS probe | Done. Find the hash with `git log --oneline` | A real lookup passes or fails |
+| 4 | NTP and SMTP probes | Next | Fake local servers in the tests |
 | 5 | Execution service: run the probe, save the result and the note, record a state change | Not started | A pass followed by a fail writes one state change |
 | 6 | `POST /api/network-tests/{id}/run-now` and the Run button | Not started | First real result in the browser |
 | 7 | Convert cron to Quartz format | Not started | `*/60` and weekday numbers are correct |
@@ -41,13 +41,14 @@ AI's plan, not yet reviewed, and can change when the piece is built.
 Run-now (piece 6) comes before the scheduler (piece 8) on purpose. Results are
 then known to work, so a failure in piece 8 is a scheduling problem.
 
-**Piece 3, DNS.** Agreed: see the table in "Agreed before building".
-
 **Piece 4, NTP and SMTP.**
 
 - From the spec: NTP sends a request on UDP 123 and checks the first byte of the
   reply. SMTP connects, reads the banner, sends EHLO and expects a 250.
 - Proposed: limit how much is read from the SMTP server, as in D87.
+- Proposed: NTP uses UDP, like DNS. Send the request again after a lost packet,
+  accept a reply only from the queried address, and ignore packets that do not
+  match, as the DNS probe does (D95, D96).
 - The default NTP test targets `time.cloudflare.com` (D37).
 
 **Piece 5, execution service.**
@@ -117,7 +118,11 @@ These are Bilal Suboor's rules for this feature:
 - Install the .NET 10 SDK with the script at `https://dot.net/v1/dotnet-install.sh`.
   The network must allow `api.nuget.org`, `builds.dotnet.microsoft.com` and
   `dot.net`.
-- Run `dotnet test HNW.sln` on a copy of the repo. Expect 208 passing at piece 2.
+- Run `dotnet test HNW.sln` on a copy of the repo. Expect 264 passing at piece 3.
+- When the AI runs on the Windows machine instead, Linux is covered with the
+  `mcr.microsoft.com/dotnet/sdk:10.0` image in Podman. The repo is copied first
+  and the copy is mounted read-only, so the Linux build never writes to the
+  Windows `bin` and `obj` folders. Piece 3 was checked this way.
 - MariaDB 10.11 can be installed with `apt-get install mariadb-server`. Create
   the database and user named in `appsettings.json`.
 - `dotnet ef` is not part of the repo. Install version 9.0.0, which matches EF
@@ -146,7 +151,7 @@ dotnet ef migrations add <Name> --project src/HNW.Data --startup-project src/HNW
 | R1 | Does the API run as one replica in dev, test and prod for Phase 1? | A1 |
 | R2 | `DEPLOYMENT_ANALYSIS.md` plans two or more copies of the API in Phase 2, but the scheduler cannot share jobs until the database-backed store in Phase 3. In between, every test would run once per copy, so twice with two copies. Can the shared job store move to before, or together with, the second replica? | A1 |
 | R3 | Can the API deployment use the `Recreate` strategy, so that two copies never overlap during a deployment? | A1 |
-| R4 | The DNS probe departs from NFR-004-04 when the destination is an IP address. | Agreed list, piece 3 |
+| R4 | The DNS probe departs from NFR-004-04 when the destination is an IP address: it sends its own DNS query to that address. | D92 |
 | R5 | An HTTP test passes on a status below 500, except 407. WP01 says below 599. | D84 |
 | R6 | What is the realm path for the default SSO test? `https://common-sso.justice.gov.bc.ca/.well-known/openid-configuration` returned a 404, "Resource not found", when Bilal Suboor opened it on 2026-12-31, so there is no discovery document at the root. Keycloak normally serves it under a realm path. Until the path is known, this test can only show that the server answers: a 404 is below 500, so it passes, with a note that no discovery document was found. | D88 |
 | R7 | Must the API use a forward proxy to reach the internet from Emerald? HTTP and OIDC tests use a proxy if one is configured for the container. TCP, DNS, NTP and SMTP tests cannot. | D90 |
@@ -222,6 +227,45 @@ move to the next one only when the current one has failed.
   the broken address, and it is more code. It can be reconsidered if this
   happens with a real target.
 
+### L2. A DNS test with a host name ignores the port and does not test one server
+
+When the destination of a DNS test is a host name, the probe asks the system to
+resolve that name (D92). The system uses its own DNS servers.
+
+- Effect: the test's port is not used. A test for `dns.google` on port 53 shows
+  only that the name `dns.google` resolves through the DNS servers of the
+  machine or container. It does not show that the server `dns.google` answers
+  DNS queries.
+- To test one DNS server, use its IP address as the destination.
+- Not changed, because NFR-004-04 asks for exactly this behaviour: it tests the
+  container's own name resolution.
+
+### L3. A network that intercepts port 53 makes a DNS server test pass wrongly
+
+Some networks and VPN clients catch every packet to port 53 and answer it
+themselves, whatever the destination address is. The reply then carries the
+address that was queried, so the probe cannot tell it from a real one.
+
+- Effect: a DNS test by IP address can pass although the real server is down or
+  blocked.
+- How to recognise it: a DNS test for `192.0.2.1` passes. That address is
+  reserved for documentation (RFC 5737), so no server can answer there.
+- That check is not proof. A network could redirect only the well-known
+  resolvers, such as `8.8.8.8`, and leave other addresses alone. The query to
+  `192.0.2.1` would then still get no answer.
+- Checked on the developer machine on 2026-12-31: the query to `192.0.2.1` got no
+  answer, so there was no sign of interception on that network on that day.
+  Emerald is not checked yet.
+
+### L4. A host name lookup can be answered from a cache
+
+The system, or a DNS server it uses, may still remember an earlier answer.
+
+- Effect: a DNS test with a host name can pass for a while after the DNS
+  servers have become unreachable. Its latency is then close to 0. How long this
+  lasts depends on the system and on the record's lifetime.
+- A DNS test by IP address is not affected: every run sends a packet.
+
 ---
 
 ## Known gaps
@@ -244,7 +288,6 @@ builds it, and its row is then removed from this table.
 
 | Piece | Decision |
 |-------|----------|
-| 3 | When the destination is an IP address, the DNS probe sends a real DNS query to it. Any valid DNS reply is a pass. A host name still uses `Dns.GetHostAddressesAsync`, as the spec says. Reason: that method returns an IP address unchanged without sending a query, so the default `8.8.8.8` test could never fail. |
 | 5 | `ProbeResult.Note` is saved in a new optional `Note` column on the results table. The migration is generated with `dotnet ef`, not written by hand. Not chosen: storing the note in `ErrorMessage`, which would show text in the error style on a passing test. |
 | 5 | A test that passes on a redirect, a 401 or a 403 gets a note that the reply may come from a security gateway and not from the destination. This makes the weak point of D84 visible. An OIDC result can need this note and the "no discovery document" note together. |
 | 5, 6 | A run-now result is saved and counts toward state changes. |
@@ -583,3 +626,217 @@ Checked in the AI workspace (Linux, .NET SDK 10.0.405, MariaDB 10.11.14):
 
 Checked on the developer machine (Windows) on 2026-12-31: all 208 tests pass, and
 the run is fast again after the change in D91.
+
+---
+
+## Piece 3: DNS probe
+
+**Commit**: `feat(004): add the DNS probe`
+
+### What was built
+
+| File | Change |
+|------|--------|
+| `Probes/DnsProbeHandler.cs` | New. Resolves a host name with the system's DNS, or sends a DNS query to an IP address. |
+| `Probes/DnsMessage.cs` | New. Builds the query and decides whether a packet is the reply to it. |
+| `Probes/ProbeHandlerFactory.cs` | `DnsResolve` uses its own handler. |
+| `Program.cs` | Registers the new handler. |
+| `tests/HNW.Api.Tests/Probes/FakeDnsServer.cs` | New. A local UDP server for tests. |
+| `tests/HNW.Api.Tests/Probes/DnsProbeHandlerTests.cs` | New. |
+| `tests/HNW.Api.Tests/Probes/DnsMessageTests.cs` | New. |
+| `tests/HNW.Api.Tests/Probes/NetworkProbeRunnerTests.cs`, `HttpProbeTests.cs` | The factory now needs a DNS handler. One new factory test. |
+
+### Why it was built this way
+
+A DNS test can mean two things. "Does this name resolve from here?" is answered
+by the system's own name resolution. "Does this DNS server answer?" can only be
+answered by sending that server a query. The destination shows which one is
+meant: a host name or an IP address. The message format is in its own class
+with no network code, so every matching rule is tested without a socket.
+
+### Decisions
+
+#### D92. An IP address destination gets a real DNS query
+
+Bilal Suboor decided this on 2026-12-31, before the piece was built.
+
+- A host name is resolved with `Dns.GetHostAddressesAsync`, as NFR-004-04 says.
+  One address or more is a pass.
+- An IP address is treated as a DNS server. The probe sends it one query over
+  UDP, to the test's port (53 by default).
+- Reason: `Dns.GetHostAddressesAsync` returns an IP address unchanged and sends
+  nothing. The default `8.8.8.8` test would pass on every run, also with no
+  network at all.
+- Pros: the default test, and the spec's success criterion for it, now test
+  something. A failure means that no DNS reply came back from that address.
+- Cons: this departs from NFR-004-04 for IP addresses (R4). The query does not
+  use the system's DNS settings or a proxy (R7). The two kinds of destination
+  behave differently, which a user must know (L2).
+- Rejected, the spec's method for every destination: an IP address test could
+  never fail.
+- Rejected, a TCP connection to port 53: most DNS traffic is UDP, and a firewall
+  can allow one and block the other.
+- Rejected, a reverse lookup of the IP address through the system: it tests the
+  system's DNS servers, not the address in the test.
+- The probe uses the same check as .NET to tell the two apart
+  (`IPAddress.TryParse`), so nothing can fall between the two paths.
+
+#### D93. The query asks for the A record of `example.com`
+
+Recursion is requested, as an ordinary client does.
+
+- Pros: `example.com` is reserved for documentation (RFC 2606), so the query is
+  about nobody's real service. It looks like ordinary traffic. The reply is
+  small.
+- Cons: a resolver that has lost its own upstream servers may take longer than
+  the timeout to answer, and the test then fails with a timeout although the
+  server is reachable.
+- Rejected, the root (`.`, type NS): it depends on no domain, but some firewalls
+  drop it because it looks like the queries used in amplification attacks.
+- Rejected, a BC Government name: a public resolver would be sent that name on
+  every run.
+- Rejected, a name the user chooses: a new field, a migration and a form change
+  that no spec asks for.
+- The name does not decide the result (D94). No answer record is read.
+
+#### D94. Any matching reply passes, and an error code gets a note
+
+`REFUSED`, `SERVFAIL`, `NXDOMAIN` and every other response code pass.
+`ProbeResult.Note` then says, for example: "The server answered with REFUSED:
+it is reachable, but it did not resolve the test name example.com."
+
+- Pros: the test is about reachability, and a reply with an error code proves
+  that the packet reached a DNS server and came back. An internal DNS server
+  that refuses outside names still passes.
+- Cons: a server that answers every query with an error is shown as a pass. The
+  note is the only sign, and it is not saved until piece 5 adds the column.
+- Rejected, only "success" passes: a server that is reachable but does not
+  resolve public names would fail, and the failure would point at the network.
+- A reply that the server cut short (the "truncated" flag) passes with no note.
+  The server did answer, and the probe does not need the rest.
+
+#### D95. A packet is the reply only if it matches the query
+
+A reply is accepted only when all of these hold:
+
+1. It comes from the IP address and port that were queried. The probe uses a
+   connected UDP socket, so the operating system drops everything else.
+2. It has a complete 12-byte header.
+3. Its ID equals the query's ID. The ID is random for every probe, from the
+   system's secure random source.
+4. It is marked as a response to a standard query. An echo of the probe's own
+   packet is therefore not a reply.
+5. It repeats exactly one question, the probe's own: the name (ignoring upper
+   and lower case), the type and the class.
+
+One exception to rule 5, decided by Bilal Suboor on 2026-12-31: some servers send
+an error code with no question at all. That packet is accepted when rules 1 to
+4 hold and the code is not "success".
+
+- A packet that does not match is ignored and the probe keeps listening. Such a
+  packet can cause neither a pass nor a failure. If nothing else arrives, the
+  result is the runner's timeout.
+- A packet of 4096 bytes or more is ignored too. A reply to this query is at
+  most 512 bytes. Windows reports a packet that does not fit as an error and
+  Linux cuts it off, so one rule was needed for both.
+- Pros: a late reply to an earlier run, a stray packet and a packet from another
+  host cannot produce a result.
+- Cons: a server that answers from another address than the one queried fails
+  with a timeout. Such a setup is rare, and normal clients reject it as well.
+- Rejected, accept any packet from the server: an echo service or a late reply
+  would pass.
+- Not covered: a network that answers in place of the real server (L3).
+
+#### D96. A lost packet is sent again, after 3 and after 6 seconds
+
+UDP gives no delivery guarantee. The same query, with the same ID, is sent at
+most three times: at the start, after 3 seconds and after 6 seconds. With the
+default timeout of 10 seconds, the last one has 4 seconds to be answered.
+
+- Pros: one lost packet is not saved as a failure, and so does not create a
+  false state change in piece 5.
+- Cons: the latency counts from the first send, so a reply after one resend
+  shows about 3 seconds. A reply can also belong to the first query, from a
+  server that took more than 3 seconds.
+- For that reason the result gets a note whenever the reply came after a resend
+  (asked for by Bilal Suboor on 2026-12-31): "The reply arrived only after the
+  query was sent 2 times. A packet was probably lost, or the server took more
+  than 3 second(s) to answer, so the latency does not show the server's normal
+  speed." It can stand together with the note from D94.
+- Rejected, one send only: every lost packet would be a failure.
+- Rejected, a new ID for each send: a slow reply to the first query would then
+  be thrown away.
+- Rejected, count the latency from the last send: it would be wrong when the
+  reply belongs to the first query.
+- The interval and the count are constants in `DnsProbeHandler`, not settings.
+  If `Probe:TimeoutSeconds` is 3 or less, no resend happens.
+- A closed port is reported at once, not after the timeout, when the server's
+  machine says so: "Nothing is listening on UDP port 53 at 8.8.8.8." Windows
+  and Linux report this with different error codes, and both give this text.
+  Many firewalls drop that message, and the result is then a timeout.
+
+#### D97. The DNS message is built by hand, over UDP only
+
+- Pros: no new package. The probe needs one fixed query and the first bytes of
+  the reply, which is about 100 lines.
+- Cons: code of our own to maintain. It reads no answer records, so it cannot be
+  reused to resolve names.
+- Rejected, a DNS client package: a new dependency for one packet, with its own
+  retry and cache rules that would have to be turned off.
+- Rejected, a second try over TCP when the reply is truncated: the reply to this
+  query is small, and D94 already counts a truncated reply as an answer.
+
+#### D98. Two tests use the machine's own name resolution
+
+The host name path cannot be pointed at a fake server, because the system
+decides where it sends its lookups.
+
+- One test resolves `localhost`. No packet leaves the machine.
+- One test resolves `hnw-dns-probe-test.invalid` and expects a failure. The
+  `.invalid` domain is reserved (RFC 2606), so the name can never exist. The
+  machine may send this lookup to its DNS server. The test also passes with no
+  network, because the lookup fails either way.
+- Every other DNS test uses the fake server on a loopback address.
+- Cons: the header of the test project says that the tests need no network.
+  That is still true, but one test may now send one DNS lookup.
+- The IPv6 test (`::1`) returns without checking anything on a machine that has
+  no IPv6. xUnit 2 cannot mark a test as skipped while it runs.
+
+### How to check it
+
+```powershell
+dotnet build HNW.sln
+dotnet test HNW.sln
+```
+
+Expect 264 passing tests: 208 from before and 56 new ones.
+
+For this piece the AI ran on the developer machine, not in a cloud workspace.
+
+Checked on the developer machine (Windows, .NET SDK 10.0.405) by the AI on
+2026-12-31:
+
+- All 264 tests pass, three times in a row.
+- Real queries through the probe runner, from a throwaway program outside the
+  repo: three to `8.8.8.8` passed, with a latency of 16 to 31 ms and no note. One
+  to `192.0.2.1` failed with "No answer within 10 second(s)." after 10.0
+  seconds, so there was no sign of interception on this network (L3).
+
+Checked on Linux by the AI on 2026-12-31 (the `mcr.microsoft.com/dotnet/sdk:10.0`
+image in Podman, .NET SDK 10.0.405, on a read-only copy of the repo):
+
+- All 264 tests pass, three times in a row. IPv6 was available, so the `::1`
+  test ran.
+- The DNS tests were also run against 18 deliberately broken versions of the
+  probe, one fault at a time. Among them: the ID, the response flag or the
+  question not checked, a "success" reply without a question accepted, an error
+  reply without a question rejected, no resend, resends without a limit, a new
+  ID on a resend, the same ID for every probe, a packet that is too large
+  accepted, a missing note, the Linux error code for a closed port not
+  handled, cancellation swallowed, and an IP address handed to the system's
+  resolver. Each one made at least one test fail.
+- Not broken on purpose: rule 1 of D95. It is enforced by the operating system,
+  and one test covers it by sending a valid reply from another port.
+
+Checked by Bilal Suboor on the developer machine (Windows) on 2026-12-31: all 264
+tests pass.
