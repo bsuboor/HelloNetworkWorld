@@ -32,3 +32,21 @@
 #   Pushed to: origin/main
 #   Branch: feat/hnw-gitops
 #   PR: https://github.com/bcgov-c/tenant-gitops-be808f/pull/7
+
+# ── Session 4 - 2026-12-30 ──────────────────────────────────────────────────
+# Feature 003 network test configuration (Bilal Suboor with Claude)
+# Branch: feat/003-soft-delete-and-seeding, from main at 8d321ba
+# Pushed to: fork (bsuboor/HelloNetworkWorld). Not merged. No pull request yet.
+# Commit: 17cf336 - feat(003): soft delete for network test definitions
+# Commit: 6ba8486 - feat(003): validate network test requests and resolve default ports
+# Commit: 774b8c1 - fix(003): tests page sends 5-field cron and matches the API contract
+# Commit: 5f0076d - feat(003): paginate GET /api/network-tests
+# Commit: bb94ea9 - style(003): remove emojis from the web client
+# Commit: 467efe3 - feat(003): seed the default network tests on startup
+# Commit: 80ab18f - feat(003): call a scheduler hook when a test's schedule changes
+# Commit: 2f3b934 - feat(003): request a network policy check when a test's egress target changes
+# Commit: 1c39c7f - feat(003): cron schedule builder with BC time and UTC entry
+#   Pushes 1 to 9: 36 files changed, 5712 insertions(+), 167 deletions(-)
+# Commit: (this commit) - docs(003): wrap up the feature 003 decision log
+#   A commit cannot record its own hash. Find it with:
+#   git log --oneline -1 -- docs/decisions/003-network-test-config.md

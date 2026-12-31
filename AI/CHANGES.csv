@@ -86,3 +86,43 @@ AI/nextSteps.md,modified,Session 3: MASTER TODO updates + repo transition comman
 AI/WORKLOG.md,modified,Session 3: session 3 worklog appended
 AI/CHANGES.csv,modified,Session 3: appended session 3 entries
 AI/COMMIT_INFO.txt,modified,Session 3: appended session 3 commit metadata
+docs/decisions/README.md,created,Session 4: index of decision logs and the rules that apply to every feature
+docs/decisions/003-network-test-config.md,created,Session 4: decision log for feature 003 (D1 to D70) with known gaps and commit hashes
+src/HNW.Data/Models/NetworkTestDefinition.cs,modified,Session 4: added IsDeleted and DeletedAt (soft delete)
+src/HNW.Data/ApplicationDbContext.cs,modified,Session 4: global query filters for soft delete
+src/HNW.Data/Migrations/20261230210000_AddNetworkTestSoftDelete.cs,created,Session 4: hand-written migration adding the soft delete columns
+src/HNW.Data/Migrations/20261230210000_AddNetworkTestSoftDelete.Designer.cs,created,Session 4: migration metadata copied from the updated snapshot
+src/HNW.Data/Migrations/ApplicationDbContextModelSnapshot.cs,modified,Session 4: added IsDeleted and DeletedAt
+src/HNW.Api/Services/NetworkTestService.cs,modified,Session 4: soft delete; validation; default ports; paging; scheduler and policy hook calls
+src/HNW.Api/Services/INetworkTestService.cs,modified,Session 4: GetAllAsync takes page and pageSize and returns PagedResult
+src/HNW.Api/Services/CronSchedule.cs,created,Session 4: 5-field cron validation with a 5-minute minimum interval
+src/HNW.Api/Services/NetworkTestValidator.cs,created,Session 4: destination; port and name rules; default port table
+src/HNW.Api/Services/NetworkTestSeeder.cs,created,Session 4: inserts three default tests on fixed ids at startup
+src/HNW.Api/Services/INetworkTestSchedulerService.cs,created,Session 4: scheduler hook interface for feature 004
+src/HNW.Api/Services/NoOpNetworkTestSchedulerService.cs,created,Session 4: do-nothing scheduler until feature 004
+src/HNW.Api/Services/INetworkPolicyService.cs,created,Session 4: network policy hook interface for feature 007
+src/HNW.Api/Services/NoOpNetworkPolicyService.cs,created,Session 4: do-nothing policy service until feature 007
+src/HNW.Api/DTOs/PagedResult.cs,created,Session 4: PagedResult envelope and Paging rules
+src/HNW.Api/Controllers/NetworkTestsController.cs,modified,Session 4: GetAll reads page and pageSize
+src/HNW.Api/Program.cs,modified,Session 4: registers and runs the seeder; registers the two no-op hooks
+HNW.sln,modified,Session 4: added tests/HNW.Api.Tests
+tests/HNW.Api.Tests/HNW.Api.Tests.csproj,created,Session 4: xUnit test project with the EF Core in-memory provider
+tests/HNW.Api.Tests/CronScheduleTests.cs,created,Session 4: cron validation tests
+tests/HNW.Api.Tests/NetworkTestValidatorTests.cs,created,Session 4: destination; port and default port tests
+tests/HNW.Api.Tests/PagingTests.cs,created,Session 4: paging rule tests
+tests/HNW.Api.Tests/NetworkTestSeederTests.cs,created,Session 4: seeder tests
+tests/HNW.Api.Tests/NetworkTestServiceSchedulerTests.cs,created,Session 4: scheduler hook tests
+tests/HNW.Api.Tests/NetworkTestServicePolicyTests.cs,created,Session 4: network policy hook tests
+src/HNW.WebClient/src/pages/TestsPage.jsx,modified,Session 4: matches the API contract; shows API errors; uses CronBuilder; no emoji
+src/HNW.WebClient/src/pages/DashboardPage.jsx,modified,Session 4: emojis removed from status labels
+src/HNW.WebClient/src/api/networkTestsApi.js,modified,Session 4: getNetworkTestsPage added; getNetworkTests walks the pages
+src/HNW.WebClient/src/components/CronBuilder.jsx,created,Session 4: schedule builder form control
+src/HNW.WebClient/src/utils/cronSchedule.js,created,Session 4: pure schedule logic (build; parse; BC time to UTC; describe)
+src/HNW.WebClient/src/utils/cronSchedule.test.js,created,Session 4: 114 Vitest tests for the schedule logic
+src/HNW.WebClient/src/index.css,modified,Session 4: styles for the schedule builder
+src/HNW.WebClient/package.json,modified,Session 4: added vitest 3.2.7 and the npm test script
+src/HNW.WebClient/package-lock.json,modified,Session 4: lock file updated for vitest
+AI/WORKLOG.md,modified,Session 4: session 4 worklog appended
+AI/CHANGES.csv,modified,Session 4: appended session 4 entries
+AI/COMMANDS.sh,modified,Session 4: appended session 4 commands
+AI/COMMIT_INFO.txt,modified,Session 4: appended session 4 commit metadata

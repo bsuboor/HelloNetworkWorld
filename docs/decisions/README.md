@@ -5,13 +5,19 @@
 **Started**: December 2026
 
 These files record every architecture and system design decision made while
-building features 003, 004 and 005. There is one file per feature.
+building features 003, 004, 005 and the rest of 002. There is one file per
+feature.
 
-| Feature | Decision log | Branch |
-|---------|--------------|--------|
-| 003 Network Test Configuration | [003-network-test-config.md](003-network-test-config.md) | `feat/003-soft-delete-and-seeding` |
-| 004 Network Test Execution | [004-network-test-execution.md](004-network-test-execution.md) | `feat/004-network-test-execution` |
-| 005 Health Reporting | [005-health-reporting.md](005-health-reporting.md) | `feat/005-health-reporting` |
+| Feature | Status | Decision log | Branch |
+|---------|--------|--------------|--------|
+| 003 Network Test Configuration | Built, waiting for review | [003-network-test-config.md](003-network-test-config.md) | `feat/003-soft-delete-and-seeding` |
+| 004 Network Test Execution | Not started | Not written yet. It will be `004-network-test-execution.md`. | `feat/004-network-test-execution` (planned) |
+| 005 Health Reporting | Not started | Not written yet. It will be `005-health-reporting.md`. | `feat/005-health-reporting` (planned) |
+| 002 Documentation Hub, remaining parts | Not started | Not written yet. It will be `002-documentation-hub.md`. | `feat/002-documentation-hub` (planned) |
+
+The feature 003 log ends with a summary: the status of every requirement,
+every known gap in one list, the rules it sets for later features, and the
+commit hashes.
 
 ## How to read an entry
 
@@ -25,12 +31,18 @@ Each commit is one entry. An entry has the same five parts every time:
    that were rejected.
 5. **How to check it**: commands or requests that prove the piece works.
 
-## Rules that apply to all three features
+## Rules that apply to every feature
 
-- **The code was not compiled where it was written.** The AI workspace could
-  not download the .NET SDK or NuGet packages. Every C# change must be checked
-  with `dotnet build HNW.sln` and `dotnet test HNW.sln` on a developer machine
-  or in CI before it is merged. The React code was built with `vite build`.
+- **The C# code is not compiled where it is written.** The AI workspace
+  cannot download the .NET SDK or NuGet packages. Each piece is therefore
+  built and tested by the developer before it is committed: `dotnet build
+  HNW.sln` and `dotnet test HNW.sln` on a Windows machine with .NET 10, and a
+  check in the running app against a local MariaDB 10.11. The React code is
+  built with `vite build` and tested with `npm test` in the AI workspace and
+  again on the developer machine. Push 1 of feature 003 is the one exception:
+  it was committed first and built straight after.
+- **One piece, one commit.** The developer reviews each piece before the
+  commit is made. Review findings are recorded in the entry they changed.
 - **Nothing here was merged into `main`.** `build-and-push.yml` deploys on a
   push to `main` or `develop`, so all work stays on feature branches.
 - **Items that wait on a team decision were left out**: the common front end

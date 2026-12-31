@@ -195,3 +195,67 @@ DSC-modernization's bare metal dev pattern (socket auth MariaDB, `dotnet run` + 
 - EF Core migration auto-applies on startup via `db.Database.Migrate()` in Program.cs
 - Swashbuckle 6.x provides Swagger UI at http://localhost:5200/swagger
 - Next steps: spec-kitty init (#2), documentation hub (#7), GH Actions CI (#6)
+
+---
+
+## 2026-12-30 - Session 4: Feature 003 network test configuration
+
+**Developer**: Bilal Suboor (co-op). **AI tool**: Claude - AI pair programmer / code generation.
+Ryan Loiselle was away. The work is on a fork and is waiting for his review.
+
+**Objective**: Finish feature 003 (network test configuration) against
+`kitty-specs/003-network-test-config/spec.md`, one reviewed commit per piece, with every
+design decision recorded.
+
+### Actions taken
+- Forked `rloisell/HelloNetworkWorld` to `bsuboor/HelloNetworkWorld` and created branch
+  `feat/003-soft-delete-and-seeding` from `main` at `8d321ba`
+- Push 1: soft delete (`IsDeleted`, `DeletedAt`), global query filters, hand-written migration
+  `AddNetworkTestSoftDelete`
+- Push 2: request validation (`NetworkTestValidator`), 5-field cron check with a 5-minute minimum
+  (`CronSchedule`), default ports, new xUnit project `tests/HNW.Api.Tests`
+- Push 3: `TestsPage.jsx` fixed to match the API contract (5-field cron, `destination`,
+  `latestResult`) and to show API errors
+- Push 4: `GET /api/network-tests` is paged and returns a `PagedResult` object (breaking change
+  to the response shape)
+- Push 5: emojis removed from the web client
+- Push 6: `NetworkTestSeeder` inserts three default tests on fixed ids at startup
+- Push 7: scheduler hook `INetworkTestSchedulerService` with a no-op implementation
+- Push 8: network policy hook `INetworkPolicyService` with a no-op implementation
+- Push 9: cron schedule builder (`CronBuilder.jsx`, `utils/cronSchedule.js`), BC time or UTC
+  entry, Vitest 3.2.7 added
+- Push 10: decision log wrap-up and these AI tracking files
+
+### How the work was checked
+- The AI workspace could not download the .NET SDK or NuGet packages, so no C# was compiled there
+- Each piece was built and tested by the developer on Windows with .NET 10 (`dotnet build HNW.sln`,
+  `dotnet test HNW.sln`) and checked in the running app against MariaDB 10.11, before its commit
+- The web client was built with `vite build` and tested with `npm test` in the AI workspace, and
+  again on the developer machine
+- Test counts at push 9: 147 xUnit tests and 114 Vitest tests, all passing
+
+### Files created or modified
+See `AI/CHANGES.csv` (Session 4 rows) for the per-file list: 36 files in pushes 1 to 9,
+5712 lines added and 167 removed.
+
+### Commits
+See `AI/COMMIT_INFO.txt` (Session 4) or the table at the end of
+`docs/decisions/003-network-test-config.md`.
+
+### Outcomes / Notes
+- Every decision (D1 to D70) is in `docs/decisions/003-network-test-config.md` with pros, cons and
+  rejected alternatives. That file ends with every known gap in one list
+- Departures from the spec that need a decision from Ryan: the NTP default test targets
+  `time.cloudflare.com` instead of `1.1.1.1` (D37), emojis removed (D31), hour intervals added to
+  the schedule builder (D61), BC time entry (D59), policy hook also fires on update (D54)
+- No test runs yet: the scheduler hook is a no-op until feature 004
+- `PolicyStatus` is always `Unknown`: the policy hook is a no-op until feature 007
+- Nothing was merged into `main` and nothing was deployed
+- Not fixed, found during this session: the web client always calls `http://localhost:5200`
+  because the API client reads its config before `/config.json` loads; header and dashboard
+  class names that `index.css` does not define; a NU1902 warning for MySqlConnector 2.4.0
+- `npm audit` reports 24 findings in the web client (4 critical, 12 high), none reviewed.
+  21 were already on `main`. 3 came in with Vitest 3.2.7 in push 9, including 2 critical
+- CI does not run the web client's unit tests. No workflow file was changed
+- `AI/nextSteps.md` was not updated
+- Next: feature 004 (execution engine), then 005 (reporting), then the rest of 002

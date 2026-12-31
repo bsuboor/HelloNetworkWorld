@@ -101,6 +101,11 @@ calls `ServerVersion.AutoDetect`.
   not start until someone ran the tool.
 - Follow-up: run `dotnet ef migrations has-pending-model-changes --project src/HNW.Data --startup-project src/HNW.Api`.
   It must report no pending changes.
+- Result (added at wrap-up): EF Core 9 already makes this check when
+  `Migrate()` runs at startup, and stops with an error if the snapshot and
+  the model differ. The API started cleanly against MariaDB 10.11 and applied
+  the migration. The risk named above did not occur, and the separate command
+  was not needed.
 
 #### D6. No restore endpoint and no endpoint that lists deleted tests
 
@@ -1329,6 +1334,15 @@ The web client had no test runner. `npm test` now runs `vitest run`.
 - Verified: after the lock file was updated, a clean `npm ci`, `npm test`
   and `npm run build` all passed.
 - Cons: Vitest 3 is two major versions behind the newest release.
+- **Correction (added at wrap-up).** `npm audit` was not run when this
+  version was chosen. Only compatibility was checked. `npm audit` reports
+  three findings that came in with Vitest 3.2.7: `vitest` (critical),
+  `tinypool` (critical) and `@vitest/mocker` (moderate). npm's suggested fix
+  is Vitest 5.1.2. Vitest is a development tool and is not part of the built
+  site, but the choice of version 3 should be revisited in its own commit.
+  That means checking that Vitest 5 installs cleanly with npm, that `npm ci`
+  accepts the lock file, and that the developer machine has Node 22.12 or
+  later. See gap 25 in the summary.
 - **CI does not run these tests.** `build-and-test.yml` runs `npm ci` and
   `npm run build` for the front end, and nothing else. No workflow file was
   changed. To run them in CI, someone with access to the workflows would add
@@ -1357,3 +1371,233 @@ Expect 114 tests. Then in the browser, on the tests page:
 6. With a REST client, `PUT` a test with `"cronExpression": "0 8-17 * * 1-5"`.
    Open it in the form: the custom schedule notice appears. Rename it and
    save. The expression is unchanged.
+
+---
+
+## Feature 003 summary
+
+This section closes the log for feature 003. It has three parts: the status
+of each requirement, every known gap in one place, and the commit hashes.
+
+### Requirement status
+
+| Requirement | Status | Where |
+|-------------|--------|-------|
+| FR-003-01 paginated list | Done | Push 4 |
+| FR-003-02 get by id | Done | Existed before this work |
+| FR-003-03 create with validation | Done | Push 2 |
+| FR-003-04 update, reschedule if the schedule changed | Partly done. The definition is updated and the scheduler hook is called. No job exists to reschedule until feature 004. | Push 2, push 7 |
+| FR-003-05 soft delete, disable the job | Partly done. Soft delete is done and the hook is called. No job exists until feature 004. | Push 1, push 7 |
+| FR-003-06 toggle | Partly done. Same reason as FR-003-05. | Existed before, push 7 |
+| FR-003-07 default port per service type | Done | Push 2, push 3 |
+| FR-003-08 cron builder UI | Done, with additions (D59, D61) | Push 9 |
+| FR-003-09 server-side cron validation, 5-minute minimum | Done | Push 2 |
+| FR-003-10 trigger the network policy check | Partly done. The trigger is done. The check is a stub until feature 007. | Push 8 |
+| FR-003-11 default seeded tests | Done, with one departure (D37) | Push 6 |
+| NFR-003-01 destination rules | Done | Push 2 |
+| NFR-003-02 port rules | Done | Push 2 |
+| NFR-003-03 5-part cron, no seconds, 5-minute minimum | Done | Push 2 |
+
+### Known gaps in feature 003
+
+Everything that is unfinished, unverified, or different from the spec, in one
+list. Each item names the decision that explains it where there is one.
+
+#### A. Requirements that cannot be finished inside feature 003
+
+1. **No test ever runs.** The scheduler hook only logs (D42). Scheduling,
+   rescheduling and removing a real job is feature 004. This is the second
+   half of FR-003-04, 05 and 06, and of the success criterion about the
+   toggle endpoint and the Quartz job.
+2. **`PolicyStatus` is always `Unknown`.** The network policy hook is a stub
+   (D51, D52). The real check is feature 007, which is out of scope.
+
+#### B. Departures from the spec, for Ryan to confirm
+
+3. **The NTP default test targets `time.cloudflare.com`, not `1.1.1.1`**
+   (D37, FR-003-11). Neither address has been tested for NTP.
+4. **Emojis were removed from the interface** (D31). This also overrides the
+   text of FR-005-06 in the feature 005 spec.
+5. **Hour intervals (2, 3, 4, 6, 12) were added to the schedule builder**
+   (D61). FR-003-08 lists only minutes, daily and weekly.
+6. **Times can be entered in BC time, fixed at UTC-7** (D59). The spec does
+   not mention time zones. Storage and scheduling are UTC (D17).
+7. **The cron expression is shown read-only in the form** (D68). The spec's
+   success criterion mentions a hidden field.
+8. **The policy hook also fires on an update that changes the destination,
+   port or service type** (D54). The feature 003 plan and FR-007-01 say
+   create only.
+9. **`DatabaseServer` requires a port** (D13). NFR-003-02 names only
+   `TcpPort` and `CustomTcp`.
+10. **The default tests are added on any startup where they are missing**,
+    not only the first (D35).
+11. **`GET /api/network-tests` changed shape** from an array to an object
+    with `items` and totals (D23). Any other consumer of that endpoint breaks.
+12. **The Timeout and Description inputs were removed from the form** (D19).
+    They came from the original page, not from the spec, and the API has no
+    fields for them. There is no per-test timeout.
+
+#### C. Buttons that call endpoints that do not exist yet
+
+13. **Run** calls `POST /api/network-tests/{id}/run-now` (feature 004). The
+    call fails and the page shows nothing.
+14. **History** calls the results endpoint (feature 005). The dialog shows
+    "No results yet". It also still reads the old field name `r.passed`.
+15. **The dashboard trend chart** calls the summary endpoint (feature 005).
+
+#### D. Defects that existed before this work and were not fixed
+
+16. **The web client always calls `http://localhost:5200`.**
+    `networkTestsApi.js` reads its configuration before `main.jsx` has loaded
+    `/config.json`. A deployed page would fail. A second problem sits behind
+    it: `public/config.json` sets `apiUrl` to `/api`, and every request path
+    already starts with `/api`. Both must be fixed before any deployment.
+17. **Page header and navigation.** The BC logo file is missing from
+    `public/`. The "Skip to main content" link is always visible because
+    `App.jsx` uses a class name that `index.css` does not define. The title
+    runs into the subtitle. The navigation links use class names that
+    `index.css` does not define either.
+18. **Dashboard styling.** `DashboardPage.jsx` uses 17 class names that
+    `index.css` does not define, so the page is largely unstyled.
+19. **Dashboard counts.** A disabled test with an old result is still counted
+    as passing or failing.
+20. **`appsettings.Development.json`** points to a database socket and user
+    on the original developer's machine.
+21. **`ExpectedStatus`** exists on the entity but is not in any DTO or form.
+22. **A vulnerability warning (NU1902) for MySqlConnector 2.4.0** was
+    reported by `dotnet build` on the developer machine. The package comes in
+    through Pomelo and the MySQL health check, not a direct reference. It has
+    not been investigated.
+
+#### E. Security
+
+23. **There is no authentication** (feature 006). Anyone who can reach the
+    API can create a test and make the server connect to an address of their
+    choice (D12). Nothing blocks loopback, link-local or cloud metadata
+    addresses.
+24. **There is no rate limiting.** `Program.cs` does not configure one,
+    although its header comment lists it.
+25. **`npm audit` reports 24 findings in the web client: 4 critical, 12 high,
+    7 moderate and 1 low. None has been reviewed.** Counts are from
+    `npm audit` on 2026-12-31, against this branch's lock file.
+    - 21 of the 24, including 2 critical and all 12 high, are already on
+      `main`. They are not caused by this work.
+    - 3 of the 24 were added in push 9 with Vitest 3.2.7: `vitest`
+      (critical), `tinypool` (critical) and `@vitest/mocker` (moderate). The
+      fix npm suggests for all three is Vitest 5.1.2, a major upgrade. See
+      the correction under D70.
+    - Four direct dependencies have findings: `vite` (critical), `vitest`
+      (critical), `axios` (high) and `react-router-dom` (moderate). npm
+      reports a fix without a major upgrade for `vite`, `axios` and
+      `react-router-dom`.
+    - Vitest and Vite's development server are development tools. They are
+      not part of the built site. Whether any finding can be exploited here
+      has not been assessed.
+
+#### F. Not verified or not tested
+
+26. **Neither NTP address has been sent an NTP request** (D37).
+27. **Quartz and `*/60`.** Quartz is expected to reject a minute step above
+    59. This has not been checked. Feature 004 should build the Quartz
+    expression from the expanded values (D38).
+28. **The seeder's duplicate-key path** has no test, because the in-memory
+    provider does not raise that error (D36).
+29. **The hand-written migration (D5) has been checked, by the API itself.**
+    EF Core 9 compares the model snapshot with the model when `Migrate()`
+    runs at startup, and stops with an error if they differ. The API started
+    cleanly against MariaDB 10.11 and applied the migration, so that check
+    has passed. The separate command,
+    `dotnet ef migrations has-pending-model-changes`, was not run. It would
+    repeat the same check.
+30. **The `CronBuilder` component has no automated test** (D66). Its logic
+    module has 114.
+31. **CI does not run the web client's tests** (D70).
+32. **There are no HTTP-level tests.** Status codes such as the 400 for a bad
+    page size were checked by hand, not by an automated test.
+33. **The service and seeder tests use the EF Core in-memory provider**, not
+    MariaDB (D41).
+34. **Nothing has been deployed.** Every check was on a Windows developer
+    machine with a local MariaDB 10.11. Nothing ran on OpenShift.
+
+#### G. Limits that were accepted on purpose
+
+35. Validation errors come back as one string, not per field (D14).
+36. The default port table exists in both C# and JavaScript and can drift
+    (D20). The interval menus exist only in JavaScript, so the API accepts
+    schedules the menus cannot show (D63).
+37. BC time is a fixed constant, UTC-7 (D59).
+38. A deleted test cannot be restored through the API (D6). Deleting a test
+    does not remove its egress policy (D57).
+39. The web client loads every page of tests, so paging protects the API more
+    than it reduces work (D29). The total is a separate query (D30).
+40. A failed scheduler or policy hook call is only logged. Nothing retries it
+    (D45, D56, and the notes for feature 007 in push 8).
+41. The default tests are written straight to the database and skip the hooks
+    (D39).
+42. The tests table shows each schedule as a raw UTC cron expression, not in
+    words.
+43. Two tests can have the same name. Nothing checks for duplicates.
+44. The dialog close buttons show only a `×` symbol, with an accessible label
+    (D32).
+45. DTOs live in two places (D28).
+
+#### H. Process
+
+46. **The work is on a fork**, `bsuboor/HelloNetworkWorld`, on branch
+    `feat/003-soft-delete-and-seeding`. `AI/nextSteps.md` names the branch
+    `feat/003-network-test-config`. There is no pull request yet.
+47. **The pipeline expects a `develop` branch that does not exist.**
+48. **`CODING_STANDARDS.md` section 11 says architectural decisions need
+    direction from Ryan Loiselle.** The decisions in this log were made by
+    Bilal Suboor, with AI assistance, while Ryan was away. They are all
+    recorded here so that he can review and reverse any of them.
+49. **`spec-kitty validate-tasks`** (section 12) was not run.
+50. **`AI/nextSteps.md` was not updated.** Its master list still shows
+    feature 003 as not started.
+
+### Rules that later features must follow
+
+These decisions in this log bind features that are not built yet.
+
+| For | Rule | Decision |
+|-----|------|----------|
+| 004 | The Quartz trigger sets its time zone to UTC explicitly. | D17 |
+| 004 | The Quartz expression is built from expanded values, and a test covers `*/60`. | D38 |
+| 004 | A job stores only the test id and loads the rest when it runs. | D44 |
+| 004 | The scheduler loads every enabled test at startup, which repairs drift. | D45 |
+| 004 | A job checks that its test still exists and is enabled before it runs. | D46 |
+| 004 | Scheduler calls stay fast, because the caller cannot cancel them. | D47 |
+| 004 | `NoOpNetworkTestSchedulerService` is deleted when the real one lands. | D50 |
+| 005 | "Pending first run" is shown without an emoji. | D31 |
+| 005 | The History dialog reads the real field names. | Gap 14 |
+| 007 | The policy check method returns quickly and works in its own scope. | D53 |
+| 007 | Tests that stay `Unknown` need a way to be rechecked. | Push 8 notes |
+| 007 | An old pull request can be left open when a target changes. | Push 8 notes |
+
+### Commit hashes
+
+Branch `feat/003-soft-delete-and-seeding`, on top of `main` at `8d321ba`.
+
+| Push | Hash | Commit message |
+|------|------|----------------|
+| 1 | `17cf336` | feat(003): soft delete for network test definitions |
+| 2 | `6ba8486` | feat(003): validate network test requests and resolve default ports |
+| 3 | `774b8c1` | fix(003): tests page sends 5-field cron and matches the API contract |
+| 4 | `5f0076d` | feat(003): paginate GET /api/network-tests |
+| 5 | `bb94ea9` | style(003): remove emojis from the web client |
+| 6 | `467efe3` | feat(003): seed the default network tests on startup |
+| 7 | `80ab18f` | feat(003): call a scheduler hook when a test's schedule changes |
+| 8 | `2f3b934` | feat(003): request a network policy check when a test's egress target changes |
+| 9 | `1c39c7f` | feat(003): cron schedule builder with BC time and UTC entry |
+| 10 | not listed | docs(003): wrap up the feature 003 decision log |
+
+Push 10 is the commit that adds this section. A commit cannot contain its own
+hash, so it is not listed. Find it with:
+
+```powershell
+git log --oneline -1 -- docs/decisions/003-network-test-config.md
+```
+
+Totals for pushes 1 to 9: 36 files changed, 5712 lines added, 167 removed.
+Tests at push 9: 147 xUnit tests and 114 Vitest tests, all passing on the
+developer machine.

@@ -55,3 +55,33 @@
 # dotnet build
 # dotnet test
 # cd src/HNW.WebClient && npm run build
+
+# ── Session 4 - 2026-12-30 - Feature 003 (Bilal Suboor with Claude) ─────────
+
+# Fork and branch (developer machine, Windows PowerShell)
+# git clone https://github.com/rloisell/HelloNetworkWorld.git
+# git remote add fork https://github.com/bsuboor/HelloNetworkWorld.git
+# git checkout -b feat/003-soft-delete-and-seeding
+# git push -u fork feat/003-soft-delete-and-seeding
+
+# Check each piece before its commit (developer machine)
+# dotnet build HNW.sln
+# dotnet test HNW.sln
+# dotnet run --project src/HNW.Api
+# cd src/HNW.WebClient && npm ci && npm test && npm run build && npm run dev
+
+# Web client checks in the AI workspace (on a copy outside the repo)
+# npm ci
+# npx vite build
+# npm install -D vitest@^3.2.7
+# npx vitest run
+
+# Not run and not needed: EF Core 9 makes this check when Migrate() runs at startup,
+# and the API started cleanly against MariaDB 10.11 (see decision D5)
+# dotnet ef migrations has-pending-model-changes --project src/HNW.Data --startup-project src/HNW.Api
+
+# Dependency audit of the web client (2026-12-31): 24 findings, 4 critical, 12 high. Not reviewed.
+# cd src/HNW.WebClient && npm audit
+
+# After each commit (developer machine)
+# git push
