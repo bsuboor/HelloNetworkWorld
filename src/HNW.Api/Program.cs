@@ -13,6 +13,7 @@
 
 using HNW.Api.Infrastructure;
 using HNW.Api.Services;
+using HNW.Api.Services.Probes;
 using HNW.Data;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
@@ -81,7 +82,17 @@ builder.Services.AddScoped<NetworkTestSeeder>();
 builder.Services.AddSingleton<INetworkTestSchedulerService, NoOpNetworkTestSchedulerService>();
 // Network policy hook: a do-nothing implementation until feature 007 replaces it
 builder.Services.AddSingleton<INetworkPolicyService, NoOpNetworkPolicyService>();
-// Probe services registered in feature 004
+
+// ── Network Probes (feature 004) ─────────────────────────────────────────────
+// A timeout outside the allowed range stops the API at startup with a clear error
+builder.Services.AddOptions<ProbeOptions>()
+    .Bind(builder.Configuration.GetSection(ProbeOptions.SectionName))
+    .Validate(o => o.IsValid(),
+        $"Probe:TimeoutSeconds must be between {ProbeOptions.MinTimeoutSeconds} and {ProbeOptions.MaxTimeoutSeconds}.")
+    .ValidateOnStart();
+builder.Services.AddSingleton<TcpProbeHandler>();
+builder.Services.AddSingleton<IProbeHandlerFactory, ProbeHandlerFactory>();
+builder.Services.AddSingleton<NetworkProbeRunner>();
 
 // ── HTTP Pipeline ─────────────────────────────────────────────────────────────
 var app = builder.Build();

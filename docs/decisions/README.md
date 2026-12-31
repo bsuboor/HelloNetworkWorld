@@ -11,7 +11,7 @@ feature.
 | Feature | Status | Decision log | Branch |
 |---------|--------|--------------|--------|
 | 003 Network Test Configuration | Built, waiting for review | [003-network-test-config.md](003-network-test-config.md) | `feat/003-soft-delete-and-seeding` |
-| 004 Network Test Execution | Not started | Not written yet. It will be `004-network-test-execution.md`. | `feat/004-network-test-execution` (planned) |
+| 004 Network Test Execution | In progress | [004-network-test-execution.md](004-network-test-execution.md) | `feat/004-network-test-execution` |
 | 005 Health Reporting | Not started | Not written yet. It will be `005-health-reporting.md`. | `feat/005-health-reporting` (planned) |
 | 002 Documentation Hub, remaining parts | Not started | Not written yet. It will be `002-documentation-hub.md`. | `feat/002-documentation-hub` (planned) |
 
@@ -33,10 +33,12 @@ Each commit is one entry. An entry has the same five parts every time:
 
 ## Rules that apply to every feature
 
-- **The C# code is not compiled where it is written.** The AI workspace
-  cannot download the .NET SDK or NuGet packages. Each piece is therefore
-  built and tested by the developer before it is committed: `dotnet build
-  HNW.sln` and `dotnet test HNW.sln` on a Windows machine with .NET 10, and a
+- **Feature 004 onward: the C# code is built and tested in the AI workspace
+  first**, on a copy of the repo, and again by the developer before each commit.
+- **Feature 003 only: the C# code was not compiled where it was written.** The
+  AI workspace could not download the .NET SDK or NuGet packages. Each piece
+  was therefore built and tested by the developer before it was committed:
+  `dotnet build HNW.sln` and `dotnet test HNW.sln` on a Windows machine with .NET 10, and a
   check in the running app against a local MariaDB 10.11. The React code is
   built with `vite build` and tested with `npm test` in the AI workspace and
   again on the developer machine. Push 1 of feature 003 is the one exception:
