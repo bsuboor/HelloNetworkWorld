@@ -100,8 +100,26 @@ builder.Services.AddSingleton<SmtpProbeHandler>();
 builder.Services.AddSingleton<IProbeHandlerFactory, ProbeHandlerFactory>();
 builder.Services.AddSingleton<NetworkProbeRunner>();
 
+// ── Network Test Execution (feature 004) ─────────────────────────────────────
+// A number outside the allowed range stops the API at startup with a clear error
+builder.Services.AddOptions<StateChangeOptions>()
+    .Bind(builder.Configuration.GetSection(StateChangeOptions.SectionName))
+    .Validate(o => o.IsValid(),
+        $"StateChange:ResultsToConfirm must be between {StateChangeOptions.MinResultsToConfirm} " +
+        $"and {StateChangeOptions.MaxResultsToConfirm}.")
+    .ValidateOnStart();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton(ProbeLocation.FromConfiguration(builder.Configuration));
+builder.Services.AddSingleton<TestRunLocks>();
+builder.Services.AddScoped<INetworkTestExecutionService, NetworkTestExecutionService>();
+
 // ── HTTP Pipeline ─────────────────────────────────────────────────────────────
 var app = builder.Build();
+
+// "local" on a cluster means that OPENSHIFT_CLUSTER and OPENSHIFT_NAMESPACE are not set
+app.Logger.LogInformation(
+    "Network test results are stored with the location {Location}.",
+    app.Services.GetRequiredService<ProbeLocation>().Value);
 
 // Auto-apply EF Core migrations on startup
 using (var scope = app.Services.CreateScope())

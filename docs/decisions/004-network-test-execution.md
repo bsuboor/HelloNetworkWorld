@@ -12,16 +12,21 @@ from feature 003, which ended at D74.
 
 ## Start here in a new session
 
-Last updated 2026-12-31, with piece 4. This section and the ones up to "Agreed
+Last updated 2026-12-31, with piece 5. This section and the ones up to "Agreed
 before building" hold everything that was agreed outside the code.
 
 ### Where the work is
 
-Pieces 1 to 4 are done, so every probe is built. **Piece 5, the execution
-service, is next.** Nothing calls the probes yet, so no test runs until piece 5.
+Pieces 1 to 5 are done. A test can now be run and its result saved, but nothing
+calls the execution service yet. **Piece 6, run-now and the Run button, is
+next.** It gives the first result in the browser.
 
 "What passes and what fails" below is the one rule that all probes follow. Read
 it before changing what any probe accepts.
+
+"Decisions taken from the architecture document" holds four decisions of
+2026-12-31 for pieces 5, 6 and 8, with the places where that document and
+Ryan's specs disagree.
 
 ### The 10 pieces
 
@@ -33,9 +38,9 @@ AI's plan, not yet reviewed, and can change when the piece is built.
 | 1 | Probe interface, timeout setting, TCP probe, factory | Done, `8bca00d` | Open port passes, closed port fails |
 | 2 | HTTP and OIDC probes | Done, `3755322` | Status code and latency are returned |
 | 3 | DNS probe | Done, `d8dd9dd` | A real lookup passes or fails |
-| 4 | NTP and SMTP probes | Done. Find the hash with `git log --oneline` | Fake local servers in the tests |
-| 5 | Execution service: run the probe, save the result and the note, record a state change | Next | A pass followed by a fail writes one state change |
-| 6 | `POST /api/network-tests/{id}/run-now` and the Run button | Not started | First real result in the browser |
+| 4 | NTP and SMTP probes | Done, `8ee8d8d` | Fake local servers in the tests |
+| 5 | Execution service: run the probe, save the result and the note, record a state change | Done. Find the hash with `git log --oneline` | A pass followed by a fail writes one state change |
+| 6 | `POST /api/network-tests/{id}/run-now` and the Run button | Next | First real result in the browser |
 | 7 | Convert cron to Quartz format | Not started | `*/60` and weekday numbers are correct |
 | 8 | Quartz job and scheduler, load all tests at startup, delete the no-op | Not started | The log shows 3 scheduled jobs |
 | 9 | `GET /health/network` with real data | Not started | The JSON matches FR-004-08 |
@@ -44,29 +49,20 @@ AI's plan, not yet reviewed, and can change when the piece is built.
 Run-now (piece 6) comes before the scheduler (piece 8) on purpose. Results are
 then known to work, so a failure in piece 8 is a scheduling problem.
 
-**Piece 5, execution service.**
-
-- To handle: a result can carry two notes joined into one text, for example an
-  NTP refusal that arrived after a resend. The longest today is about 260
-  characters.
-- To handle: an SMTP failure message holds text that the mail server sent. The
-  probe has already cut it to 200 characters and removed control characters
-  (D105).
-- Agreed: `INetworkTestExecutionService` uses `NetworkProbeRunner` and stores the
-  result. A `Note` column is added with a migration made by `dotnet ef`. The
-  gateway note is added to the HTTP and OIDC probes.
-- Proposed: a test's first result is not a state change, because there is
-  nothing to compare it with.
-- Proposed: one lock per test id, so that run-now and a scheduled run cannot
-  both compare with the same previous result. This relies on A1.
-- Proposed: cut `ErrorMessage` to its column length of 2000 before saving, and
-  give `Note` a length limit too.
-- D81 still holds: a run cancelled by a shutdown saves nothing.
-
 **Piece 6, run-now.**
+
+- To handle: `INetworkTestExecutionService.RunAsync` does not check whether the
+  test is enabled (D107). Run-now must return 400 for a disabled test itself.
+- To handle: the service returns `TestNotFound` and `TargetChanged` without
+  throwing. Proposed: 404 for the first, and 409 for the second with a message
+  to run the test again.
+- To know: the developer's `hnw_dev` database gets the three new result columns
+  the next time the API starts (D113).
 
 - Agreed: the result is saved and counts toward state changes. A disabled test
   returns 400. Result times are shown in fixed BC time.
+- Agreed: run-now is a direct call. What it would need with a separate worker
+  is listed in AD4.
 - The times to change are in `TestsPage.jsx` (two places) and
   `DashboardPage.jsx` (one place). They use the browser's time zone today.
 - `TestsPage.jsx` waits 3 seconds after a run before it reloads, and shows
@@ -87,6 +83,11 @@ then known to work, so a failure in piece 8 is a scheduling problem.
   In short: UTC is set explicitly, a job stores only the test id, a job checks
   that its test exists and is enabled, every enabled test is loaded at startup,
   calls stay fast, and `NoOpNetworkTestSchedulerService` is deleted.
+- To handle: the execution service is scoped, because it uses the database
+  context. A job must create its own scope for every run, and must check
+  `IsEnabled` before it calls the service (D46, D107).
+- Agreed: the hook plus a re-read of the test table every minute, and a setting
+  that switches the scheduler off (AD3).
 - Proposed: load the tests after `Migrate()` and the seeder in `Program.cs`. One
   test that cannot be scheduled is logged and does not stop the others.
 
@@ -117,7 +118,7 @@ These are Bilal Suboor's rules for this feature:
 - Install the .NET 10 SDK with the script at `https://dot.net/v1/dotnet-install.sh`.
   The network must allow `api.nuget.org`, `builds.dotnet.microsoft.com` and
   `dot.net`.
-- Run `dotnet test HNW.sln` on a copy of the repo. Expect 373 passing at piece 4.
+- Run `dotnet test HNW.sln` on a copy of the repo. Expect 442 passing at piece 5.
 - When the AI runs on the Windows machine instead, Linux is covered with the
   `mcr.microsoft.com/dotnet/sdk:10.0` image in Podman. The repo is copied first
   and the copy is mounted read-only, so the Linux build never writes to the
@@ -158,6 +159,7 @@ dotnet ef migrations add <Name> --project src/HNW.Data --startup-project src/HNW
 | R9 | The SMTP probe departs from the spec: it reads the server's greeting and expects 220. The spec says to send `EHLO` and expect 250. | D103 |
 | R10 | Can FR-003-11 be changed to name `time.cloudflare.com` for the default NTP test? This is the open question of D37 in the feature 003 log. New on 2026-12-31: the NTP probe got an answer from `time.cloudflare.com` three times out of three, and none from `1.1.1.1` in 10 seconds (three requests), from the same network in the same minute. One run from one network supports D37 but does not prove it. | [003, D37](003-network-test-config.md), piece 4 |
 | R11 | Should a refusing NTP server (`DENY` or `RSTR`) fail instead of passing with a note? It is the one case where the rule in "What passes and what fails" is a close call. | D101 |
+| R12 | How many results in a row should confirm a state change: 1, as FR-004-06 says, or 2, so that one odd result records nothing? It is a setting, and the default is 1 until this is answered. | AD1 |
 
 ---
 
@@ -222,7 +224,7 @@ the service there to be used?** Every reply falls into one of three groups.
 | Probe | Pass | Pass with a note (group 3) | Fail (groups 1 and 2) |
 |-------|------|----------------------------|------------------------|
 | TCP | The port accepts a connection | | Refused, unreachable, timeout |
-| HTTP | Status below 500 | Redirect, 401, 403 (note added in piece 5) | Status 500 and above, 407, certificate error, no answer |
+| HTTP | Status below 500 | Redirect, 401, 403 (D114) | Status 500 and above, 407, certificate error, no answer |
 | OIDC | A discovery document | A status below 500 without a document | As for HTTP |
 | DNS, host name | The name resolves | | The name does not resolve |
 | DNS, IP address | A matching reply | An error code such as `REFUSED` or `SERVFAIL`; a reply after a resend | No matching reply, closed port |
@@ -269,6 +271,124 @@ Two more rules hold for every probe:
 
 ---
 
+## Decisions taken from the architecture document
+
+Source: "HelloNetworkWorld: Full Architecture", by Bilal Suboor, dated
+2026-12-16 (version 2). It is not in this repository. It describes the
+application as a new build, with a worker that is separate from the API. Ryan's
+specs in `kitty-specs/` describe one API process that also schedules and
+probes.
+
+Bilal Suboor compared four items of that document with the specs on 2026-12-31
+and decided each one. They are not built yet. Each gets a full entry in the
+piece that builds it.
+
+### AD1. A setting for how many results confirm a state change (piece 5)
+
+- From the document: "A test's state changes only after several results in a
+  row agree, so one slow reply does not flip the dashboard to red."
+- Decision: a setting gives the number of results in a row that must agree
+  before a state change is recorded. **The default is 1**, which is the spec.
+  With 2, one odd result records nothing.
+- The setting applies to the state-change record only. The dashboard and
+  `/health/network` keep showing the latest result.
+- With 2, the record carries the time of the first of the agreeing results,
+  which is when the state really changed.
+- Conflicts found, when the value is above 1:
+  - FR-004-06 and the plan of feature 004 record a change when the latest
+    result differs from the one before it.
+  - A success criterion of 004 says "next execution inserts success result;
+    state change logged". The change would be logged one run later.
+  - A success criterion of 005 says the table "shows the timestamp of the
+    recovered connectivity". This holds only because the record carries the
+    time of the first agreeing result.
+  - The document's own wording covers the dashboard too. That would conflict
+    with FR-004-08 and with feature 005, which show the latest result. It was
+    not adopted.
+- Effects to know, when the value is above 1: a test that runs hourly confirms
+  a failure one hour late, and a daily test one day late. A run-now result
+  counts, so two runs in a row confirm at once. A test that alternates between
+  pass and fail never records a change. Its results still show it.
+- Question R12 for Ryan: should the default be 1 or 2?
+- Built in piece 5. See D109.
+
+### AD2. A Location column on results (piece 5)
+
+- From the document: "every test and every result carries a location field
+  naming where the probe ran. It starts with one value."
+- Decision: a `Location` column on the results table only, added in the same
+  migration as `Note`. The value is built from the `OPENSHIFT_CLUSTER` and
+  `OPENSHIFT_NAMESPACE` variables, which `CODING_STANDARDS.md` section 9 names
+  for the documentation hub. Without them it is "local". Correction, piece 5:
+  an earlier version of this entry said that the documentation hub already
+  reads them. No code read them before piece 5 (gap G2).
+- Built in piece 5. See D113.
+- Conflicts found: none. No spec lists the column, and no spec forbids it.
+- Not adopted: a location on the test definition. There it would mean "where
+  this test should run", which changes the API and the form of feature 003.
+- What the column does not do: state changes and "the latest result" are still
+  kept per test, not per test and location. A second probe location needs that
+  work when it comes.
+
+### AD3. The scheduler re-reads the test table, and can be switched off (piece 8)
+
+- From the document: one worker "rebuilds its schedule from the test table at
+  startup and re-reads it every minute".
+- Decision, part 1: **the hook and the re-read are both built.** The hook
+  (`INetworkTestSchedulerService`, from feature 003) changes the schedule at
+  once when a test is created, changed, disabled or deleted. The re-read, once
+  a minute, repairs anything the hook missed.
+- Decision, part 2: a setting switches the scheduler off. It is on by default.
+  When it is off, the API writes a clear line to its log at startup, the hook
+  does nothing, and no test runs on a schedule in that process.
+- Conflicts found:
+  - The re-read alone would be slower than FR-004-02 and FR-004-03 imply,
+    which tie the schedule change to the API call. A change could take up to a
+    minute. It would also leave the hook of feature 003 with nothing to do.
+    Building both removes this conflict.
+  - With the switch off, FR-004-01 ("the scheduler starts with the
+    application") and the criterion "Quartz shows 3 scheduled jobs" do not
+    hold for that process. With the default they do.
+- What the re-read also fixes: two weak points recorded in feature 003. The API
+  can report success while the schedule is out of date (D45), and a lost job is
+  not repaired by an edit that leaves the schedule alone (D44).
+- What the switch makes possible: the scheduler can later run in a process of
+  its own. It also gives one answer to R2: several API copies with the switch
+  off, and one copy with it on, need no clustered job store.
+- Risk: with the switch off in every process, no test runs and nothing fails.
+  The startup log line is the only sign until piece 9 can show it.
+
+### AD4. Run-now stays a direct call (piece 6)
+
+- From the document: "Only the worker reaches out to targets", and the API and
+  the worker "share only the database. Neither calls the other".
+- Decision: piece 6 builds run-now as FR-004-07 says. The API runs the probe
+  and returns the result.
+- Conflict found: FR-004-07, and the criterion "returns a result within 10
+  seconds", cannot hold once only a worker may contact targets. The API could
+  then only ask for a run and wait for the worker.
+- The later change, if the worker is built. Run-now would need all of these:
+  1. A run-request table: test id, time of the request, status, the id of the
+     result, and later who asked.
+  2. `POST .../run-now` creates a request and returns its id. A new `GET`
+     returns the status and the result. A disabled test still returns 400.
+  3. The worker looks for new requests every second or two. The one-minute
+     re-read of AD3 is too slow for a button.
+  4. Claiming a request is one atomic update, so that two workers cannot both
+     run it.
+  5. A request that nobody picks up expires and is shown as failed. It must
+     not run hours later, when the worker comes back.
+  6. The page asks for the status until the result is there. One request
+     cannot wait: pickup and a 10 second probe can pass the 15 second limit of
+     the page (D77).
+  7. At most one open request per test, a clean-up of old requests, and write
+     access to the table for both database accounts.
+  8. With more than one location, the request names the location that should
+     run it.
+- This is about one piece of work. It is not planned in feature 004.
+
+---
+
 ## Known limits
 
 ### L1. A host with a broken IPv6 address is slow to test, and can fail
@@ -295,6 +415,8 @@ move to the next one only when the current one has failed.
 - Rejected, try all addresses at the same time and keep the fastest: it hides
   the broken address, and it is more code. It can be reconsidered if this
   happens with a real target.
+- Reviewed in piece 5, when results began to be saved. Bilal Suboor decided on
+  2026-12-31 not to fix it now. The reasons are in D115.
 
 ### L2. A DNS test with a host name ignores the port and does not test one server
 
@@ -365,6 +487,28 @@ greeting that does not come.
 - Ports 587 and 25 send their greeting in plain text and work.
 - To check only that port 465 is reachable, use a TCP test.
 
+### L7. Two runs of one test that overlap can leave a short change unrecorded
+
+A scheduled run and a run-now of the same test can be in progress together.
+Each result carries the time its probe started. The results are saved one
+after the other (D111), but not always in the order in which they started.
+
+- Effect: a result that started before a result that is already stored is
+  saved, but it decides nothing about the state. Example: the test is passing.
+  Run A starts and fails. Run B starts a second later and passes. B is saved
+  first. A is saved second, and no state change is recorded. Saved in the other
+  order, the same two results would record two changes: to failing and back.
+- What is lost: at most a change that lasted as long as the overlap, which is
+  seconds. The two results themselves are always saved.
+- What cannot happen: the same change recorded twice.
+- Accepted by Bilal Suboor on 2026-12-31.
+- Rejected, hold the lock for the whole probe: the second run would wait up to
+  the probe timeout before it starts, and a run-now would then pass the 15
+  second limit of the page (D77).
+- Rejected, let the second run reuse the result of the first: one probe and one
+  result, but the two callers have different cancellation rules, and a run-now
+  could return a result from before the button was pressed.
+
 ---
 
 ## Known gaps
@@ -377,6 +521,16 @@ gap needs a new field on the test, a migration, an API change and a form
 control. Bilal Suboor decided on 2026-12-31 to record it and not to build it in
 feature 004.
 
+### G2. The deployment does not set the two location variables yet
+
+Every result stores where its probe ran, from `OPENSHIFT_CLUSTER` and
+`OPENSHIFT_NAMESPACE` (D113). Nothing in this repository sets them. Until the
+Helm chart in `bcgov-c/tenant-gitops-be808f` does, every environment stores
+"local", and results from dev, test and prod cannot be told apart by this
+column. The API writes the location to its log at startup, so "local" on a
+cluster is visible there. The chart is outside this repository and outside
+feature 004.
+
 ---
 
 ## Agreed before building
@@ -387,13 +541,14 @@ builds it, and its row is then removed from this table.
 
 | Piece | Decision |
 |-------|----------|
-| 5 | `ProbeResult.Note` is saved in a new optional `Note` column on the results table. The migration is generated with `dotnet ef`, not written by hand. Not chosen: storing the note in `ErrorMessage`, which would show text in the error style on a passing test. |
-| 5 | A test that passes on a redirect, a 401 or a 403 gets a note that the reply may come from a security gateway and not from the destination. This makes the weak point of D84 visible. An OIDC result can need this note and the "no discovery document" note together. |
-| 5, 6 | A run-now result is saved and counts toward state changes. |
+| 6 | A run-now result is saved and counts toward state changes. Both come from the execution service of piece 5. |
+| 6 | Run-now is a direct call, as FR-004-07 says (AD4). |
 | 6 | Run-now on a disabled test returns 400. |
 | 6 | The page shows result times in fixed BC time (UTC-7), not in the browser's time zone. This matches D59. |
 | 8 | A job checks that its test still exists and is enabled before it runs (D46). |
 | 8 | The Quartz trigger sets UTC explicitly (D17). |
+| 8 | The hook changes the schedule at once, and the scheduler also re-reads the test table every minute (AD3). |
+| 8 | A setting switches the scheduler off. It is on by default, and the API logs a clear line at startup when it is off (AD3). |
 | 9 | `/health/network` always returns HTTP 200, with the status in the JSON. |
 
 ---
@@ -1169,4 +1324,279 @@ image in Podman, .NET SDK 10.0.405, on a read-only copy of the repo):
   port.
 
 Checked by Bilal Suboor on the developer machine (Windows) on 2026-12-31: all 373
+tests pass.
+
+---
+
+## Piece 5: execution service
+
+**Commit**: `feat(004): add the execution service`
+
+### What was built
+
+| File | Change |
+|------|--------|
+| `Services/INetworkTestExecutionService.cs` | New. The interface, and what a run can end as. |
+| `Services/NetworkTestExecutionService.cs` | New. Runs the probe, saves the result, records a state change. |
+| `Services/TestTarget.cs` | New. The text that says what a test is pointed at. |
+| `Services/TestRunLocks.cs` | New. One lock per test. |
+| `Services/StateChangeOptions.cs` | New. Reads `StateChange:ResultsToConfirm`. |
+| `Services/ProbeLocation.cs` | New. The name of the place the probes run from. |
+| `Probes/HttpProbeClient.cs` | The security gateway note for a redirect, a 401 and a 403. |
+| `Program.cs`, `appsettings.json` | Registers the classes above. The new setting, with its default of 1. A log line at startup with the location. |
+| `HNW.Data/Models/NetworkTestResult.cs`, `ApplicationDbContext.cs` | Three new columns on results: `Note`, `Location`, `Target`. |
+| `HNW.Data/Migrations/20261231192734_AddResultNoteLocationAndTarget.cs`, its `.Designer.cs`, and the model snapshot | Generated by `dotnet ef`. Not edited by hand. |
+| `tests/HNW.Api.Tests/NetworkTestExecutionServiceTests.cs` | New. |
+| `tests/HNW.Api.Tests/Probes/HttpProbeTests.cs` | Tests for the gateway note. The status test that expected no note for a 401 now uses a 400. |
+
+Nothing calls the service yet. Piece 6 (run-now) is the first caller.
+
+### Why it was built this way
+
+The scheduler job and the run-now endpoint must save and compare a result in
+exactly one way, so that work is in one service that both will call. The slow
+part, the probe, is kept apart from the part that must not overlap, the save.
+
+A result is only worth comparing with earlier results for the same target.
+Each result therefore stores what it tested, and the comparison never looks
+further back than the last result for another target.
+
+### Decisions
+
+#### D107. One scoped service, and it reports what happened without throwing
+
+`RunAsync(testId)` returns one of three outcomes: `Saved`, with the result and
+any state change; `TestNotFound`; or `TargetChanged` (D112).
+
+- Pros: the job and the endpoint each turn an outcome into what suits them, a
+  log line or an HTTP status. Neither has to catch exceptions for cases that
+  are expected.
+- Cons: a caller can forget to look at the outcome.
+- The service does not check `IsEnabled`. The two callers have different
+  rules: a job must skip a disabled test (D46), and run-now answers 400. A
+  check here would have to know who is calling.
+- The service is scoped, like the database context it uses. The lock table and
+  the location are singletons.
+- Rejected, the names of WP01 where they differ: as in D75.
+
+#### D108. A result carries the time its probe started
+
+`ExecutedAt` is taken before the probe runs, from a clock that tests can
+replace.
+
+- Pros: it is when the target was tested. A result that ends in a 10 second
+  timeout is not dated 10 seconds late, so results line up with the schedule.
+- Cons: results are not always saved in the order of their times (L7).
+- Rejected, the time of the save: simple ordering, but the time would depend on
+  how long the probe took.
+
+#### D109. State, and the setting for how many results confirm a change
+
+This builds AD1. `StateChange:ResultsToConfirm` is 1 by default, may be 1 to 5,
+and is checked at startup like the probe timeout.
+
+- A test has a state: passing or failing. It is the new state of its last
+  state change, or, when it has none, the outcome of its first result (the
+  baseline, D110). The first result therefore never records a change, because
+  there is nothing to compare it with.
+- A change is recorded when the newest results, as many as the setting says,
+  all agree with each other and differ from the state.
+- The record carries the time of the first of those results. With the default
+  of 1 that is the result itself.
+- With 1 this is FR-004-06: a result that differs from the one before it
+  records a change.
+- Pros: the spec's behaviour is the default, and the other behaviour needs no
+  new code (R12).
+- Cons: with a value above 1 a confirmed change is recorded one or more runs
+  late, and a test that alternates never records one (AD1).
+- Each change writes one line to the log: a warning when the test starts to
+  fail, an information line when it recovers.
+- `NetworkTestStateChange.Note` is left empty. No spec says what it should
+  hold.
+
+#### D110. A new baseline when the target of a test is edited
+
+Bilal Suboor asked for this on 2026-12-31: after an edit of the destination,
+the port or the service type, the old results describe a different target, so
+the next result must start again and record no change.
+
+- Each result stores its target in a new `Target` column, for example
+  `TcpPort|db.example.com|1433`: service type, destination in lower case, port.
+- Two targets are the same exactly when `NetworkTestService.UpdateAsync` of
+  feature 003 would say that the target did not change. The destination is
+  compared without letter case, so a change of letter case alone is not a new
+  target.
+- The baseline is the first result of the current unbroken run of results for
+  the same target. The run goes back to the latest stored result for another
+  target. Older results, and state changes from before the baseline, are not
+  looked at.
+- A to B and back to A: if a result for B was stored in between, A starts a
+  new baseline. If B never ran, the results for A are still unbroken and A
+  continues.
+- An edit of the name, the schedule or the enabled flag changes nothing here.
+- Pros: exact. No change to the code of feature 003. The history also says
+  what each result tested, which it did not before: results from before an
+  edit used to sit under the edited test with no sign of the old target.
+- Cons: about 20 to 60 more bytes in every result row, and results are never
+  purged. Two more small queries per run.
+- Rejected, option A, use `UpdatedAt` of the test: no new column, but every
+  edit sets it, also a rename, a schedule change, and enable or disable. Each
+  of those would start a new baseline. Example: a test fails, someone renames
+  it, it recovers. The recovery would never be recorded.
+- Rejected, option C, a `TargetChangedAt` column on the test: the smallest in
+  storage and the simplest to query. But it changes `NetworkTestService` of
+  feature 003, which is waiting for review, and it migrates the test table.
+  Old results would still not say what they tested, and only the latest edit
+  would be known.
+- Limit: results stored before this piece would have an empty target. None
+  exist, because nothing saved a result before piece 5.
+
+#### D111. One lock per test around the save, and one save
+
+The lock covers reading the stored results, deciding, and saving. It does not
+cover the probe. The result and its state change are written in one save.
+
+- Why: a scheduled run and a run-now of the same test can finish at the same
+  moment. Without the lock, both would read the same stored state and both
+  would record the same change. With it, the second one sees what the first
+  one stored.
+- Pros: the same change cannot be recorded twice. A result is never stored
+  without its state change, or the other way round.
+- Cons: it works inside one process only, which is assumption A1. Two copies of
+  the API could still both record a change. One small lock object per test is
+  kept in memory for as long as the API runs.
+- Known limit: L7. Rejected alternatives are listed there.
+
+#### D112. A test that is deleted or edited while its probe runs
+
+A probe can take as long as the timeout. After it, inside the lock, the test is
+read again.
+
+| What happened during the probe | What is stored | Outcome |
+|--------------------------------|----------------|---------|
+| The test was deleted | Nothing | `TestNotFound` |
+| Its destination, port or service type was edited | Nothing | `TargetChanged` |
+| It was disabled, renamed, or its schedule was edited | The result | `Saved` |
+
+- A delete is a soft delete, so the row is still there and a save would have
+  worked. Nothing is saved because the user removed the test: a result dated
+  after the delete would be wrong if the row is ever looked at again.
+- An edited target stores nothing because the result describes the old target.
+  Saved under the new one, it could record a false state change.
+- A disabled test keeps the result: the probe did test this target, and a
+  disabled test keeps its history.
+- A cancelled run stores nothing, as D81 says.
+- Not handled as a case of its own: the row is removed from the database
+  between the second read and the save. The save then fails and the error goes
+  to the caller. The API has no way to remove a row.
+
+#### D113. Note, Location and Target columns, from a generated migration
+
+This builds AD2 and the earlier decision to save the note.
+
+| Column | Type | Holds |
+|--------|------|-------|
+| `Note` | text, up to 1000, optional | `ProbeResult.Note` |
+| `Location` | text, up to 100, required | Where the probe ran, for example `emerald/be808f-dev` |
+| `Target` | text, up to 320, required | What was tested (D110) |
+
+- The migration was generated with `dotnet ef` 9.0.0 and not edited. It holds
+  the three columns and nothing else, so the hand-written migration of feature
+  003 had left the model snapshot correct.
+- `Location` is "cluster/namespace" from `OPENSHIFT_CLUSTER` and
+  `OPENSHIFT_NAMESPACE`. A variable that is missing is left out, and with
+  neither the value is "local". It is read once at startup and written to the
+  log. Nothing sets the variables yet (G2).
+- `ErrorMessage` is cut to 2000 characters and `Note` to 1000 before the save,
+  so a long text cannot make the save fail. The longest note today is about 270
+  characters: two notes joined, such as the gateway note and the "no discovery
+  document" note.
+- Existing rows would get an empty `Location` and `Target`. None exist.
+- Not chosen: the note in `ErrorMessage`, which is shown in the error style and
+  documented as empty on success.
+- For the developer: the columns are added to a database the next time the API
+  starts against it, because the API applies migrations at startup.
+
+#### D114. A pass on a redirect, a 401 or a 403 gets a security gateway note
+
+"The answer (HTTP 302) may come from a security gateway or a sign-in page in
+front of the destination, not from the destination itself."
+
+- It applies to every status from 300 to 399, to 401 and to 403. It is in the
+  class that the HTTP and the OIDC probe share.
+- An OIDC result can carry it together with the "no discovery document" note.
+  The gateway note comes first.
+- Pros: the weak point of D84 is visible on the result. A block page that is
+  sent as a redirect or a 403 no longer looks like a plain pass.
+- Cons: a healthy API that answers 401 to a request without a login gets the
+  note too. The probe cannot tell the two apart.
+- The address a redirect points to is not stored. It is text from the server,
+  and D85 already keeps the probe away from it.
+- The result is still a pass. A note never changes that ("What passes and what
+  fails").
+
+#### D115. L1, the broken IPv6 address, is not fixed in this piece
+
+Bilal Suboor decided this on 2026-12-31.
+
+- What changed with this piece: results are saved and never purged. A latency
+  that includes a wait for a broken address, or a failure caused by it, now
+  stays in the history, and a false failure can record a state change.
+- Why it is still not fixed: it has not been seen on a real target. The 2
+  seconds in L1 were measured on Windows against a closed local port. Whether
+  pods on Emerald have an IPv6 route at all is not known.
+- The fix is a piece of its own: trying the addresses at the same time changes
+  the TCP, HTTP, OIDC and SMTP probes, which are built and tested.
+- When to come back to it: a real target shows a steady latency of 2 seconds or
+  more, or a timeout that other tools do not see.
+
+### How to check it
+
+```powershell
+dotnet build HNW.sln
+dotnet test HNW.sln
+```
+
+Expect 442 passing tests: 373 from before and 69 new ones.
+
+The tests cover the three cases that were asked for: a change of letter case
+only (the same target), A to B and back to A when B ran in between (a new
+baseline), and the same when B never ran (A continues).
+
+For this piece the AI ran on the developer machine, not in a cloud workspace.
+
+Checked on the developer machine (Windows, .NET SDK 10.0.405) by the AI on
+2026-12-31:
+
+- All 442 tests pass, three times in a row.
+- The migration, on a throwaway `mariadb:10.11` container on port 3307, which
+  was removed afterwards. All five migrations applied to an empty database.
+  The new one was then reverted and applied again. The table had the three new
+  columns with the types above. The developer's own database was not used.
+- The service itself, against that same throwaway database, because the unit
+  tests use an in-memory database that does not run real SQL. With a scripted
+  probe: a plain change and recovery, the new baseline after an edit, the
+  three cases above, state changes from an older run ignored, texts cut to
+  their columns, and, with the setting at 2, a change confirmed by the second
+  result and dated at the first. All gave the same result as the unit tests.
+
+Checked on Linux by the AI on 2026-12-31 (the `mcr.microsoft.com/dotnet/sdk:10.0`
+image in Podman, .NET SDK 10.0.405, on a read-only copy of the repo):
+
+- All tests pass: 441 three times in a row, and 442 once after the last test
+  was added.
+- The tests were also run against 31 deliberately broken versions of the new
+  code, one fault at a time. Among them: no lock, the time taken at the save,
+  a deleted test or an edited target still saved, the run not cut at the last
+  result for another target, old state changes counted, the setting ignored,
+  the change dated at the last result, a text not cut, the state change not
+  saved, the destination compared with letter case, the port or the service
+  type left out of the target, no note for a 403 or for a redirect, and a note
+  for every 4xx.
+- 30 of the 31 made at least one test fail on the first run. One did not: using
+  the earliest result for another target where the latest is needed. No test
+  switched targets more than twice. A test that goes A, B, A, B, A was added,
+  and that fault now fails it. This is the 69th new test.
+
+Checked by Bilal Suboor on the developer machine (Windows) on 2026-12-31: all 442
 tests pass.

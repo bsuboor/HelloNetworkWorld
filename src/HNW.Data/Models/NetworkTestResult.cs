@@ -22,11 +22,26 @@ public class NetworkTestResult
     public Guid              NetworkTestDefinitionId   { get; set; }
     public NetworkTestDefinition? NetworkTestDefinition { get; set; }
 
+    // ── COLUMN LENGTHS ───────────────────────────────────────────────────────
+    public const int MaxErrorMessageLength = 2000;
+    public const int MaxNoteLength         = 1000;
+    public const int MaxLocationLength     = 100;
+    public const int MaxTargetLength       = 320;   // service type (50) + destination (253) + port (5) + separators
+
     // ── RESULT ────────────────────────────────────────────────────────────────
     public DateTimeOffset ExecutedAt    { get; set; } = DateTimeOffset.UtcNow;
     public bool           IsSuccess     { get; set; }
     public int?           LatencyMs     { get; set; }  // round-trip time (null if probe failed before measuring)
     public int?           StatusCode    { get; set; }  // HTTP status code for HttpEndpoint/OidcProvider tests
     public string?        ErrorMessage  { get; set; }  // failure detail (null on success)
+    public string?        Note          { get; set; }  // what a passing result proves less than usual (feature 004)
+
+    // ── WHERE AND WHAT (feature 004) ─────────────────────────────────────────
+    // Where the probe ran from, for example "emerald/be808f-dev" or "local".
+    public string Location { get; set; } = string.Empty;
+
+    // What was tested: service type, destination in lower case and port. The test
+    // can be edited later, so each result keeps the target it describes.
+    public string Target   { get; set; } = string.Empty;
 
 } // end NetworkTestResult

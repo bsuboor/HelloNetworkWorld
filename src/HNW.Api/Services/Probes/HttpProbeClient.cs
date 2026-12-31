@@ -76,14 +76,28 @@ public class HttpProbeClient(SocketsHttpHandler handler)
             if (status >= 500)
                 return ProbeResult.Failure($"HTTP status {status}.", status);
 
-            var note = findNote is null ? null : await findNote(response, ct);
-            return ProbeResult.Success(latencyMs, status, note);
+            // a result can carry both notes: who may have answered, and what the answer lacked
+            var notes = new[] { GatewayNote(status), findNote is null ? null : await findNote(response, ct) }
+                .Where(note => note is not null);
+            return ProbeResult.Success(latencyMs, status, notes.Any() ? string.Join(" ", notes) : null);
         }
         catch (HttpRequestException ex)
         {
             return ProbeResult.Failure(Describe(ex, uri), (int?)ex.StatusCode);
         }
     }
+
+    // ── NOTES ────────────────────────────────────────────────────────────────
+
+    // Returns the note for a status that passes but is what a security gateway or
+    // a sign-in page typically sends: a redirect, 401 or 403. Such an answer
+    // shows that something answered, not that the destination did. Returns null
+    // for every other status.
+    public static string? GatewayNote(int status) =>
+        status is (>= 300 and < 400) or (int)HttpStatusCode.Unauthorized or (int)HttpStatusCode.Forbidden
+            ? $"The answer (HTTP {status}) may come from a security gateway or a sign-in page in front of " +
+              "the destination, not from the destination itself."
+            : null;
 
     // ── ERROR MESSAGES ───────────────────────────────────────────────────────
 

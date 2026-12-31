@@ -64,7 +64,7 @@ public class HttpProbeTests
     // below 500 passes, and the status code is saved
     [Theory]
     [InlineData(200)]
-    [InlineData(401)]
+    [InlineData(400)]
     [InlineData(404)]
     [InlineData(499)]
     public async Task Status_below_500_passes(int status)
@@ -79,6 +79,40 @@ public class HttpProbeTests
         Assert.Null(result.ErrorMessage);
         Assert.Null(result.Note);
     }
+
+    // A redirect, a 401 and a 403 pass, with a note: such an answer often comes from a
+    // security gateway or a sign-in page, not from the destination. Other answers get no note.
+    [Theory]
+    [InlineData(301, true)]
+    [InlineData(302, true)]
+    [InlineData(307, true)]
+    [InlineData(401, true)]
+    [InlineData(403, true)]
+    [InlineData(299, false)]
+    [InlineData(400, false)]
+    [InlineData(402, false)]
+    [InlineData(404, false)]
+    public async Task Gateway_like_status_passes_with_a_note(int status, bool noted)
+    {
+        using var server = FakeHttpServer.Returning(status);
+
+        var result = await ProbeHttp(server);
+
+        Assert.True(result.IsSuccess, result.ErrorMessage);
+        Assert.Equal(status, result.StatusCode);
+        Assert.Equal(
+            noted
+                ? $"The answer (HTTP {status}) may come from a security gateway or a sign-in page in front of " +
+                  "the destination, not from the destination itself."
+                : null,
+            result.Note);
+    }
+
+    // a status that fails gets no note: a note never explains a failure
+    [Theory]
+    [InlineData(407)]
+    [InlineData(500)]
+    public void Failing_status_has_no_gateway_note(int status) => Assert.Null(HttpProbeClient.GatewayNote(status));
 
     // 500 and above fails, 407 fails, and the status code is still saved
     [Theory]
@@ -263,10 +297,25 @@ public class HttpProbeTests
         Assert.Equal(["GET /.well-known/openid-configuration HTTP/1.1"], server.RequestLines);
     }
 
+    // An OIDC answer can need both notes: who may have answered, and that no discovery
+    // document was found. The gateway note comes first.
+    [Theory]
+    [InlineData(302)]
+    [InlineData(401)]
+    [InlineData(403)]
+    public async Task Gateway_like_status_without_a_document_gets_both_notes(int status)
+    {
+        using var server = FakeHttpServer.Returning(status);
+
+        var result = await ProbeOidc(server);
+
+        Assert.True(result.IsSuccess, result.ErrorMessage);
+        Assert.Equal(HttpProbeClient.GatewayNote(status) + " " + OidcProbeHandler.NoDocumentNote, result.Note);
+    }
+
     // any other answer below 500 passes with a note
     [Theory]
     [InlineData(404, "Resource not found")]
-    [InlineData(302, "")]
     [InlineData(200, "")]
     [InlineData(200, "<html>Sign in</html>")]
     [InlineData(200, """{"status":"ok"}""")]

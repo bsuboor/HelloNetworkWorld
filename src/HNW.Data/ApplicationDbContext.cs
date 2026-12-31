@@ -53,7 +53,10 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.HasKey(x => x.Id);
             e.HasIndex(x => x.ExecutedAt);
             e.HasIndex(x => x.NetworkTestDefinitionId);
-            e.Property(x => x.ErrorMessage).HasMaxLength(2000);
+            e.Property(x => x.ErrorMessage).HasMaxLength(NetworkTestResult.MaxErrorMessageLength);
+            e.Property(x => x.Note).HasMaxLength(NetworkTestResult.MaxNoteLength);
+            e.Property(x => x.Location).HasMaxLength(NetworkTestResult.MaxLocationLength).IsRequired();
+            e.Property(x => x.Target).HasMaxLength(NetworkTestResult.MaxTargetLength).IsRequired();
 
             // Matching filter: results of a soft-deleted definition are hidden too
             e.HasQueryFilter(r => !r.NetworkTestDefinition!.IsDeleted);

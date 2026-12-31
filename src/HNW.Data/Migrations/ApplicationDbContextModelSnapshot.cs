@@ -102,11 +102,25 @@ namespace HNW.Data.Migrations
                     b.Property<int?>("LatencyMs")
                         .HasColumnType("int");
 
+                    b.Property<string>("Location")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
                     b.Property<Guid>("NetworkTestDefinitionId")
                         .HasColumnType("char(36)");
 
+                    b.Property<string>("Note")
+                        .HasMaxLength(1000)
+                        .HasColumnType("varchar(1000)");
+
                     b.Property<int?>("StatusCode")
                         .HasColumnType("int");
+
+                    b.Property<string>("Target")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("varchar(320)");
 
                     b.HasKey("Id");
 
