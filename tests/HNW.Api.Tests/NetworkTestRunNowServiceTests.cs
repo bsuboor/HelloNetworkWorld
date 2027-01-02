@@ -666,7 +666,7 @@ public class NetworkTestRunNowServiceTests
         await using var db = harness.NewContext();
         var tests = new NetworkTestService(
             db,
-            new NoOpNetworkTestSchedulerService(NullLogger<NoOpNetworkTestSchedulerService>.Instance),
+            new IgnoringScheduler(),
             new NoOpNetworkPolicyService(NullLogger<NoOpNetworkPolicyService>.Instance),
             NullLogger<NetworkTestService>.Instance);
         var one = await tests.GetByIdAsync(id);

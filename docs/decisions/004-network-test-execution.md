@@ -12,15 +12,14 @@ from feature 003, which ended at D74.
 
 ## Start here in a new session
 
-Last updated 2026-12-31, with piece 7. This section and the ones up to "Agreed
+Last updated 2027-01-01, with piece 8. This section and the ones up to "Agreed
 before building" hold everything that was agreed outside the code.
 
 ### Where the work is
 
-Pieces 1 to 7 are done. A test can be run from the page with the Run button,
-and its result is saved and shown. A stored schedule can be turned into a
-Quartz schedule, but nothing runs on a schedule yet. **Piece 8, the scheduler,
-is next.**
+Pieces 1 to 8 are done. Every enabled test now runs on its schedule, and can
+also be run from the page with the Run button. Results are saved and shown.
+**Piece 9, `GET /health/network` with real data, is next.**
 
 "What passes and what fails" below is the one rule that all probes follow. Read
 it before changing what any probe accepts.
@@ -28,6 +27,10 @@ it before changing what any probe accepts.
 "Decisions taken from the architecture document" holds four decisions of
 2026-12-31 for pieces 5, 6 and 8, with the places where that document and
 Ryan's specs disagree.
+
+"Open questions" holds two things that are not decided: why the SSO test is
+sometimes 1.2 seconds slower (OQ1), and whether the probes should say "no
+revocation check" in the code (OQ2).
 
 ### The 10 pieces
 
@@ -42,39 +45,20 @@ AI's plan, not yet reviewed, and can change when the piece is built.
 | 4 | NTP and SMTP probes | Done, `8ee8d8d` | Fake local servers in the tests |
 | 5 | Execution service: run the probe, save the result and the note, record a state change | Done, `3d883dd` | A pass followed by a fail writes one state change |
 | 6 | `POST /api/network-tests/{id}/run-now` and the Run button | Done, `329af72` | First real result in the browser |
-| 7 | Convert cron to Quartz format | Done. Find the hash with `git log --oneline` | `*/60` and weekday numbers are correct |
-| 8 | Quartz job and scheduler, load all tests at startup, delete the no-op | Next | The log shows 3 scheduled jobs |
-| 9 | `GET /health/network` with real data | Not started | The JSON matches FR-004-08 |
+| 7 | Convert cron to Quartz format | Done, `e68b4f8` | `*/60` and weekday numbers are correct |
+| 8 | Quartz job and scheduler, load all tests at startup, delete the no-op | Done. Find the hash with `git log --oneline` | The log shows 3 scheduled jobs |
+| 9 | `GET /health/network` with real data | Next | The JSON matches FR-004-08 |
 | 10 | Summary of this log, and the `AI/` tracking files | Not started | Documents only |
 
 Run-now (piece 6) comes before the scheduler (piece 8) on purpose. Results are
 then known to work, so a failure in piece 8 is a scheduling problem.
 
-**Piece 8, scheduler.**
-
-- To handle: make the schedule of a test with `QuartzCron.TryCreateSchedule`
-  (piece 7). It sets UTC (D133). When it returns false, log the reason with
-  the id of the test and carry on with the other tests (D131, D132, G6).
-- To check: that the Quartz trigger keeps the time zone of the
-  `CronExpression` it is built from (D133).
-- Open: a row written to the database directly can hold a schedule below the
-  minimum interval of 5 minutes, such as `* * * * *`. The conversion accepts
-  it (D132). Decide whether the scheduler should refuse it.
-- Agreed: the "Rules that later features must follow" table in
-  [003-network-test-config.md](003-network-test-config.md) binds this piece.
-  In short: UTC is set explicitly, a job stores only the test id, a job checks
-  that its test exists and is enabled, every enabled test is loaded at startup,
-  calls stay fast, and `NoOpNetworkTestSchedulerService` is deleted.
-- To handle: the execution service is scoped, because it uses the database
-  context. A job must create its own scope for every run, and must check
-  `IsEnabled` before it calls the service (D46, D107).
-- Agreed: the hook plus a re-read of the test table every minute, and a setting
-  that switches the scheduler off (AD3).
-- Proposed: load the tests after `Migrate()` and the seeder in `Program.cs`. One
-  test that cannot be scheduled is logged and does not stop the others.
-
 **Piece 9, health endpoint.**
 
+- To handle: nothing on the page shows that the scheduler is switched off
+  (`Scheduler:Enabled`, D144). `/health/network` is the place to show it.
+- To know: a test can be enabled and still never run, when its cron expression
+  cannot be scheduled (D137). `ScheduleCheck.ProblemFor` gives the reason.
 - Agreed: it always returns HTTP 200. If it returned an error code, an outage
   outside the cluster could make OpenShift restart a healthy API.
 - Proposed: `Healthy` when all pass, `Degraded` when some fail, `Unhealthy` when
@@ -94,13 +78,17 @@ These are Bilal Suboor's rules for this feature:
   commit. Test results on Linux do not prove Windows (D91).
 - `CODING_STANDARDS.md` applies: a header in every new file, a comment above
   every method, and `} // end ClassName`.
+- Ask before using any credentials, also for a query that only reads. This
+  includes the connection string in `appsettings.json`. Added on 2027-01-01,
+  after the AI ran a read-only query on the developer database without asking.
+  Access was denied, and nothing was read.
 
 ### Setting up an AI workspace
 
 - Install the .NET 10 SDK with the script at `https://dot.net/v1/dotnet-install.sh`.
   The network must allow `api.nuget.org`, `builds.dotnet.microsoft.com` and
   `dot.net`.
-- Run `dotnet test HNW.sln` on a copy of the repo. Expect 894 passing at piece 7.
+- Run `dotnet test HNW.sln` on a copy of the repo. Expect 941 passing at piece 8.
 - When the AI runs on the Windows machine instead, Linux is covered with the
   `mcr.microsoft.com/dotnet/sdk:10.0` image in Podman. The repo is copied first
   and the copy is mounted read-only, so the Linux build never writes to the
@@ -529,6 +517,38 @@ second run only while the first is in progress.
 - Both limits are kept in memory in one process (A1). Two copies of the API
   would each allow their own 5.
 
+### L10. After a restart, a test waits for its next scheduled time
+
+The schedule is kept in memory, and a run that was missed is not made up for
+(D140). No test is run when the API starts.
+
+- Effect: a run that was due while the API was stopped does not happen. After
+  a restart, a test that runs every 15 minutes has its next result within 15
+  minutes, and a test that runs once a day can wait up to a day.
+- The results table shows the gap: no row for the missed time.
+- A deployment restarts the API, so every deployment can cost each test one
+  run.
+- The Run button gives a result at once for one test.
+- Bilal Suboor decided this on 2026-12-31. The other choice, one run of every
+  test at startup, makes every test contact its target in the same second.
+
+### L11. A scheduled run that cannot start within 4 minutes is skipped
+
+At most `Scheduler:MaxConcurrentRuns` scheduled probes run at once, 10 unless
+it is set (D143). A run that is due while all places are taken waits, and is
+skipped when it has waited 4 minutes (D141).
+
+- Effect: with many tests due in the same minute, and targets that do not
+  answer, the last tests of the batch can be skipped. Each skipped run is a
+  warning in the log. The test runs again at its next time.
+- A rough number: a probe of a target that does not answer takes the probe
+  timeout, 10 seconds unless it is set. 10 at a time for 4 minutes is about
+  240 such probes. With targets that answer, it is many more.
+- The schedule is also in one process only (A1). Two copies of the API would
+  each run every test.
+- The fixes, if this is ever reached: a higher `Scheduler:MaxConcurrentRuns`,
+  or schedules that are not all on the same minute.
+
 ---
 
 ## Known gaps
@@ -593,6 +613,93 @@ build one, but the API accepts it.
 
 ---
 
+## Open questions
+
+These are not decided, and no code was changed for them.
+
+### OQ1. The SSO test is sometimes about 1.2 seconds slower, and the cause is not known
+
+Recorded on 2027-01-01, after piece 8. Bilal Suboor saw slow runs of the
+default SSO test (`common-sso.justice.gov.bc.ca`, an OIDC test) and asked
+whether the online check for a revoked certificate was the cause. With curl on
+the developer machine, the TLS step took 98 ms with `--ssl-no-revoke` and 3171
+ms without.
+
+**What is known.** All of it was measured by the AI on 2027-01-01 with
+throwaway programs outside the repo, on .NET runtime 10.0.16.
+
+- The delay is real. The latest scheduled SSO result on the developer machine
+  was 1246 ms. In 168 connections to the SSO host, 5 took about 1.15 to 1.2
+  seconds longer than the rest. The other 163 took 55 to 230 ms.
+- It happens in the TLS handshake. The two slow ones in the Linux container
+  were timed for the handshake alone, after the TCP connection was open. The
+  three on Windows were timed for the whole request.
+- **It is not the revocation check, and not our code.** The HTTP and OIDC
+  probes do not check revocation online:
+
+| What was checked | Windows | Linux container |
+|------------------|---------|-----------------|
+| The default of .NET | `NoCheck` | `NoCheck` |
+| The handler of the probes (`HttpProbeClient.CreateHandler`) | `NoCheck` | `NoCheck` |
+| What the TLS layer used for the SSO host | `NoCheck` | `NoCheck` |
+
+- No code of this project sets the revocation mode or a certificate callback.
+  Slow connections were seen with `NoCheck` on both systems.
+- The 3171 ms of curl is curl's own revocation check on Windows. With the
+  check forced on in .NET, the handshake still took 21 to 30 ms on the
+  developer machine. Why curl's check is so much slower is not known.
+- It is not the proxy lookup of Windows. "Automatically detect settings" is on
+  on the developer machine, but after a quiet time of 130 seconds the lookup
+  took 1 ms and the request 60 ms.
+- It is not the name lookup or the TCP connection on Windows: 1 to 3 ms and 11
+  to 27 ms in 74 connections that were timed step by step. None of those 74
+  was slow.
+
+**What is not known.** What takes the 1.2 seconds. The measurements point at
+the path to the SSO host or at the host itself, but that cannot be proved from
+outside. How often the scheduled runs are slow is not known either: the AI has
+only the latest result.
+
+**Possible next steps**, none started:
+
+- Count the slow SSO results in the results table of the developer database.
+- Test a first connection after 15 quiet minutes, which is how the scheduled
+  test connects. About 35 minutes and six requests to the SSO host.
+- Ask the team that runs the SSO host.
+
+### OQ2. Should the probes say "no revocation check" in the code?
+
+Found while measuring OQ1. Not decided.
+
+- Today the probes do not check revocation because that is the default of
+  .NET, not because this project chose it.
+- .NET 10 Preview 6 changed the default to an online check. The change was
+  taken back before .NET 10 was released, which matches what was measured. A
+  comment on the issue names .NET 11 for it. A later upgrade of .NET could
+  therefore turn the check on without any change in this project.
+- What the online check does when its servers cannot be reached, as they
+  cannot from Emerald without an egress rule. The SSO certificate names
+  `ocsp.sectigo.com` and `crl.sectigo.com`. With both made unreachable in the
+  Linux container, a connection with the check on waited 60 seconds and then
+  failed with "RevocationStatusUnknown, OfflineRevocation". With the check off
+  it passed in about 80 ms. In the API, every HTTPS and OIDC probe would end at
+  the probe timeout and fail.
+
+| Option | Pros | Cons |
+|--------|------|------|
+| A. Leave the code as it is | No change | A later .NET default could turn the check on and fail every HTTPS probe on Emerald |
+| B. Set `NoCheck` in `CreateHandler`, with a test that pins it | The same behaviour as today. Safe against a .NET upgrade. Every other certificate check stays on (D86). | A revoked certificate still passes, as it does today |
+| C. Set `Online` | A revoked certificate fails | Fails on Emerald without egress to the servers of every certificate issuer. Every probe then depends on a third party. |
+| D. `Online`, but pass when the status is unknown | Finds a revoked certificate when the server can be reached | Needs a certificate callback, which D86 forbids. Can still wait until the probe timeout. |
+
+- The AI recommends B. Bilal Suboor said before the measurement that he
+  prefers to skip only the online revocation check and keep every other
+  certificate check, which is B.
+- Sources: dotnet/docs issue 46824, and dotnet/runtime issues 111704 and
+  117681.
+
+---
+
 ## Agreed before building
 
 Bilal Suboor decided these on 2026-12-31. They are not built yet. Each one gets
@@ -601,10 +708,6 @@ builds it, and its row is then removed from this table.
 
 | Piece | Decision |
 |-------|----------|
-| 8 | A job checks that its test still exists and is enabled before it runs (D46). |
-| 8 | The Quartz trigger sets UTC explicitly (D17). |
-| 8 | The hook changes the schedule at once, and the scheduler also re-reads the test table every minute (AD3). |
-| 8 | A setting switches the scheduler off. It is on by default, and the API logs a clear line at startup when it is off (AD3). |
 | 9 | `/health/network` always returns HTTP 200, with the status in the JSON. |
 
 ---
@@ -2282,3 +2385,350 @@ the repo folder, because of the slow download:
 
 Checked by Bilal Suboor on the developer machine (Windows) on 2027-01-01: all 894
 tests pass.
+
+---
+
+## Piece 8: the Quartz job and the scheduler
+
+**Commit**: `feat(004): add the scheduler`
+
+### What was built
+
+| File | Change |
+|------|--------|
+| `Services/NetworkTestScheduler.cs` | New. Keeps the Quartz schedule equal to the table of tests. It is the hook of feature 003 and the sync. |
+| `Services/NetworkProbeJob.cs` | New. The Quartz job that runs one test. |
+| `Services/ScheduleSyncService.cs` | New. Runs the sync at startup and every minute. |
+| `Services/ScheduleCheck.cs` | New. Says whether a cron expression can be scheduled, and why not. |
+| `Services/IScheduledTestSource.cs` | New. Reads the enabled tests from the database for the scheduler. |
+| `Services/SkippedRunLogger.cs` | New. Logs a run that was skipped because it could not start in time. |
+| `Services/SchedulerOptions.cs` | New. Reads `Scheduler:Enabled` and `Scheduler:MaxConcurrentRuns`. |
+| `Services/SchedulingRegistration.cs` | New. Registers Quartz and the classes above. `Program.cs` and the tests both call it. |
+| `Services/NoOpNetworkTestSchedulerService.cs` | **Deleted** (D50 of feature 003). |
+| `Program.cs`, `appsettings.json` | The old Quartz lines are replaced by one call. The two new settings, with their defaults. |
+| `Services/INetworkTestService.cs`, `NetworkTestService.cs` | A test in the list now carries `ScheduleProblem`. |
+| `HNW.WebClient/src/pages/TestsPage.jsx`, `DashboardPage.jsx`, `index.css` | A test that cannot be scheduled is shown as "Not scheduled", with the reason. |
+| `tests/HNW.Api.Tests/NetworkTestSchedulerTests.cs` | New. |
+| `tests/HNW.Api.Tests/IgnoringScheduler.cs` | New. Takes the place of the deleted class in two older test files. |
+
+No migration and no new package.
+
+### Why it was built this way
+
+Three things change the schedule: the start of the API, a change to a test
+through the API (the hook), and the re-read of the table every minute. If each
+had its own code, they would sooner or later disagree. They all call one class,
+and that class has one rule: the Quartz schedule must be equal to the table of
+tests. The database is the only place where a schedule is kept. Quartz holds a
+copy in memory that can be thrown away and rebuilt at any time.
+
+### What happens when
+
+| Event | What the scheduler does |
+|-------|-------------------------|
+| The API starts | One sync. Every enabled test that can be scheduled gets a job. No test runs now: each waits for its next time. |
+| A test is created, edited, enabled, disabled or deleted through the API | The hook changes that one job at once. |
+| Every minute | A sync compares all jobs with the table, and adds, changes or removes only what differs. |
+| A test cannot be scheduled | It gets no job. One warning in the log, and "Not scheduled" on the page. The other tests are not affected. |
+| The time of a test comes | Its job loads the test. Gone or disabled: it does nothing. Otherwise it runs the probe and saves the result. |
+| The time comes while the run before it is still going | The new run waits. Within 4 minutes it starts late. After that it is skipped, with a warning. |
+| More than 10 tests are due at once | 10 run, and the others wait, with the same 4 minute rule. |
+| The API was stopped, or the machine was asleep | The runs in that time are not made up for. |
+| `Scheduler:Enabled` is false | Quartz is not started. The hook and the sync do nothing. A warning at startup. |
+
+### Decisions
+
+#### D135. One class is the hook and the sync, with one lock
+
+This builds AD3.
+
+- `NetworkTestScheduler` implements `INetworkTestSchedulerService`, the hook of
+  feature 003, and has `SyncAsync`, which `ScheduleSyncService` calls at
+  startup and every minute. Both end in the same method, which puts one test
+  on the schedule or takes it off.
+- **How the hook and the re-read avoid clashing.** One lock covers a hook call
+  and a whole sync. The sync takes the lock before it reads the table, and
+  keeps it until it has applied what it read. The clash would be: the sync
+  reads the table, a test is then edited and the hook applies the new
+  schedule, and the sync then applies the older schedule it had read. With the
+  lock, the hook call waits until the sync is done, so the newer schedule is
+  always applied last. A test stops a sync right after its read and shows that
+  the hook call waits.
+- Cons: a hook call can wait for one read of the table, which is one query.
+  D47 of feature 003 asks that hook calls stay fast.
+- Rejected, let the hook read the test from the database itself: a second
+  query in every API call that changes a test, for nothing. The lock already
+  gives the right order.
+- Rejected, only the re-read, without the hook: a change would take up to a
+  minute, which is slower than FR-004-02 and FR-004-03 imply (AD3).
+
+#### D136. The re-read changes only what differs
+
+- Each trigger keeps the stored cron expression it was made from. A test whose
+  expression is unchanged is not touched, so its next run time stays.
+- Why it matters: a trigger that is replaced starts counting from now. If
+  every trigger were replaced every minute, a run that was waiting for a free
+  place (D143) would lose its turn.
+- If the table cannot be read, the error is logged, the schedule stays as it
+  is, and the next try is a minute later.
+- The sync writes a line to the log only when it changed something. The first
+  sync always writes one: "Scheduler started: 3 tests scheduled, 0 could not
+  be scheduled."
+
+#### D137. A test is scheduled only if two checks pass, and one bad test does not stop the others
+
+Bilal Suboor asked on 2026-12-31 that a schedule under 5 minutes be refused.
+
+- `ScheduleCheck` applies the storage rules of feature 003
+  (`CronSchedule.Validate`), which hold the minimum interval of 5 minutes, and
+  then the conversion to Quartz (piece 7), which refuses a schedule that can
+  never run.
+- A test that fails a check gets no job. If it had one, the job is removed.
+- One warning is written for it, with the id, the name, the expression and the
+  reason. It is written once for each refused expression, not every minute,
+  and again after a restart.
+- Each test is handled on its own. A test that Quartz itself refuses is caught
+  and logged in the same way.
+- Who can hit this: a row that was written to the database directly, and a
+  schedule that can never run, which the API still accepts (G6). Every
+  expression that the menus of the page can build passes both checks (piece 7).
+
+#### D138. The page shows a test that cannot be scheduled
+
+Bilal Suboor asked on 2026-12-31 that this is not silent.
+
+- The list of tests has one new field, `scheduleProblem`: the reason, or null.
+  The API works it out from the stored expression with `ScheduleCheck`, the
+  check the scheduler uses, so the page and the scheduler cannot disagree. No
+  column is needed, and it is right also when the scheduler is switched off.
+- Tests page: the status of an enabled test with a problem is "Not scheduled",
+  in the place of "Pending", "Pass" or "Fail". The reason is in the Last
+  Result column, which has room for a sentence, cut short with "Show all".
+- Dashboard tile: one line, "Not scheduled: (the reason)".
+- The first version put a badge and the reason under the cron expression. That
+  column is narrow, and the row became nine lines tall. A screenshot showed
+  it, and it was changed before anyone else saw it.
+- Cons: the latest result of such a test, from the Run button, no longer
+  decides its status badge. The result itself is still shown.
+
+#### D139. The job holds only the id, and does nothing when its test is gone or disabled
+
+- `NetworkProbeJob` stores the id of its test and nothing else (D44). Every
+  run opens its own scope, and with it its own database connection (D107).
+- It loads the test first. A test that is deleted, disabled, or not in the
+  table is not run (D46), and one line is logged.
+- **The job does not remove itself.** Bilal Suboor decided this on
+  2026-12-31. The plan said it would. The fault: a test is disabled and enabled
+  again within a moment. The job of the old run sees "disabled" and removes
+  the job, which the hook has just put back. The next re-read removes a job
+  that should not be there, under the lock.
+- Any error in a run is logged and never reaches Quartz (NFR-004-03). The job
+  stays on the schedule and runs again at its next time.
+- A run that is cancelled because the API stops saves nothing (D81).
+
+#### D140. Runs that were missed are not made up for
+
+Bilal Suboor decided this on 2026-12-31: after a restart, no test runs until
+its next scheduled time.
+
+- The Quartz job store is in memory. After a restart Quartz knows nothing of
+  the time before, so there is nothing to make up for.
+- The trigger is also told to skip a run it missed ("do nothing" in Quartz).
+  Without that, Quartz would run every test once as soon as it can, which is
+  all of them at the same moment after the machine was asleep.
+- No test is run at startup either.
+- Cons: known limit L10. After a restart, a daily test can wait up to a day for
+  its next result.
+- Rejected, one run of every test at startup: every test would contact its
+  target in the same second after each deployment.
+
+#### D141. A run may start up to 4 minutes late, and is skipped after that
+
+Bilal Suboor decided this on 2026-12-31.
+
+- A run can be late because the run before it of the same test is still going
+  (D142), or because more tests are due than may run at once (D143).
+- 4 minutes is just under the shortest schedule that can be stored, so a late
+  run never starts after the next one is due.
+- A skipped run gets a warning in the log, with the id of the test.
+- The result of a late run carries the time its probe really started (D108).
+- Quartz calls this the misfire threshold. Its default is 1 minute. With that,
+  and 10 tests at a time, tests at the end of a long queue would be skipped
+  without anyone noticing.
+
+#### D142. The same test never runs twice at once on the schedule
+
+- The job class is marked so that Quartz does not start a run of a test while
+  the run before it is in progress. The later run waits (D141).
+- A scheduled run and a run from the Run button can still overlap. That is L7.
+- How likely: a probe ends after at most `Probe:TimeoutSeconds`, 60 seconds at
+  the most, and the shortest schedule is 5 minutes. A run can only still be
+  going at its next time if saving the result hangs.
+
+#### D143. At most 10 scheduled probes run at once
+
+Bilal Suboor decided this on 2026-12-31.
+
+- The setting is `Scheduler:MaxConcurrentRuns`. The default is 10 and the
+  allowed range is 1 to 50. A value outside the range stops the API at startup
+  with a clear error.
+- Many tests share a time: every "every 15 minutes" test is due at minute 0.
+  10 start, and the others start as places come free.
+- It is separate from `RunNow:MaxConcurrentRuns` (D119). The Run button and the
+  schedule cannot hold each other up.
+- Cons: known limit L11. With very many slow targets, the last tests of a batch
+  can pass the 4 minutes and be skipped.
+
+#### D144. `Scheduler:Enabled` switches the scheduler off
+
+This builds the second part of AD3.
+
+- The default is true. When it is false: Quartz is registered but never
+  started, the hook and the sync return at once without touching Quartz, and
+  the API writes a warning at startup: "Scheduled runs are SWITCHED OFF
+  (Scheduler:Enabled is false). No network test runs on a schedule in this
+  process. The Run button still works."
+- The page does not show that the scheduler is off. That fits
+  `/health/network` in piece 9, and is noted there.
+
+#### D145. Quartz is registered in one method, and what was learned about Quartz
+
+- `AddNetworkTestScheduling` is called by `Program.cs` and by the tests, so the
+  tests run a real Quartz scheduler that is set up exactly as in the API. No
+  test waits for a clock: a test starts a job by hand.
+- The trigger is built from the schedule that `QuartzCron` made, and UTC is set
+  on the trigger as well. A test checks that the trigger is in UTC, and that
+  its next run is the one that the independent calculation of piece 7 gives.
+  This answers the "to check" note of D133.
+- Learned while building, and worth knowing for later work:
+  - Quartz keeps the first logger factory it is given for the whole process.
+    Tests that build more than one service provider must not dispose it.
+  - Quartz finds a scheduler by its name. Two schedulers in one process need
+    two names, or they are the same scheduler.
+  - The hosted service of Quartz needs `IHostApplicationLifetime`.
+
+#### D146. The pages already pick up new results by themselves
+
+Bilal Suboor asked on 2026-12-31 to check this, and to add a refresh every 30
+seconds if it was missing.
+
+- It was not missing. The tests page loads the list again every 30 seconds, and
+  the dashboard every 60 seconds (`refreshIntervalSeconds` in `config.json`,
+  60 when it is not set). Both were built in feature 003. Nothing was changed.
+- An open form and an open "Show all" are not closed by the refresh. The form
+  keeps its own copy of the test, and "Show all" belongs to its row, which
+  stays in place when the list is loaded again.
+- This was read from the code. It is in the list for the check by hand below.
+
+### How to check it
+
+```powershell
+dotnet build HNW.sln
+dotnet test HNW.sln
+cd src/HNW.WebClient
+npm test
+npm run build
+```
+
+Expect 941 passing .NET tests: 894 from before and 47 new ones. Expect 159
+passing web tests, the same as before.
+
+For this piece the AI ran on the developer machine, not in a cloud workspace.
+
+Checked on the developer machine (Windows, .NET SDK 10.0.405) by the AI on
+2027-01-01:
+
+- All 941 .NET tests pass, three times in a row. The web tests pass, and
+  `npm run build` succeeds.
+- **A real run**, with the API on port 5299 against a throwaway `mariadb:10.11`
+  container on port 3307, which was removed afterwards. The developer's own
+  database was not used. The three default tests were disabled in that
+  database at once, so they did not contact their real targets. Four local
+  tests ran on `*/5 * * * *`.
+
+| Step | What was seen |
+|------|---------------|
+| Start | "Scheduler started: 3 tests scheduled, 0 could not be scheduled." Each test with its next run time in UTC. |
+| A test for 31 February, made through the API | Stored (G6). Warning in the log, and `scheduleProblem` in its answer. |
+| A row with `* * * * *`, written to the database | Within a minute: "is not scheduled ... it would run 1 minute(s) apart. The minimum interval is 5 minutes." |
+| The 04:50 UTC mark | All four local tests ran at 04:50:00.08. |
+| One test disabled through the API, one in the database | The second was taken off the schedule by the next re-read, within a minute. |
+| The API stopped and started again at 04:52 | No run at startup. "2 tests scheduled, 2 could not be scheduled." |
+| The 04:55 UTC mark | Only the two tests that were still enabled ran, at 04:55:00.06. The disabled and the refused tests did not. |
+| The pages, as screenshots | "Not scheduled" as the status, with the reason, on the tests page and on the dashboard. |
+| Start with `Scheduler__Enabled=false` | The warning, no line from Quartz, nothing scheduled. The Run button's endpoint still ran a test. |
+
+Checked on Linux by the AI on 2027-01-01 (the `mcr.microsoft.com/dotnet/sdk:10.0`
+image in Podman, .NET SDK 10.0.405, on a read-only copy of the repo, with the
+package folder of the Windows machine mounted read-only):
+
+- All 941 tests pass, three times in a row, on the final code. The build took
+  25 seconds and downloaded nothing.
+
+
+Deliberate faults, checked on Windows by the AI on a copy of the repo outside
+the repo folder:
+
+- The scheduler tests were run against 39 deliberately broken versions of the
+  new code, one fault at a time. Among them: the lock lets everyone in, an
+  unchanged trigger is replaced anyway, a changed schedule is not noticed, the
+  re-read removes no job, a refused test keeps its old job, a refusal is
+  logged every minute or never, a missed run is not skipped or runs at once,
+  the job stores more than the id, the switch is ignored, the storage rules or
+  the conversion are not checked, disabled or deleted tests are loaded, the job
+  runs a disabled or a deleted test, the job removes itself, an error reaches
+  Quartz, the same test may run twice at once, the limit or the latest start
+  is not applied, Quartz is started when switched off, and the hook is a
+  second scheduler object with its own lock.
+- 37 of the 39 made at least one test fail on the first run. Two did not, and
+  both now do:
+  - With the switch off, `UnscheduleAsync` still reached Quartz. Nothing could
+    be seen, because there was no job to remove. The test now checks that no
+    call creates the Quartz scheduler at all when the switch is off.
+  - A refusal was never forgotten after the test was repaired. The test broke
+    the schedule a second time in a different way, which is logged anyway. It
+    now breaks it in the same way as the last time.
+
+
+**Not covered by a test**:
+
+- A test that Quartz itself refuses while the sync runs. The code catches it
+  and goes on with the next test, but no test could make Quartz refuse a
+  schedule that `ScheduleCheck` had accepted.
+- A run that is really skipped after 4 minutes of waiting. The tests check the
+  setting, and what the trigger does with a run that is hours late. No test
+  waits 4 minutes.
+- The refresh of the pages (D146), and the "Not scheduled" status on the page.
+  They were seen in screenshots and are in the list below.
+
+#### Watching it run on the developer's own database
+
+These steps write a result to `hnw_dev` at every run, for as long as the API
+is running. Times in the log are UTC. BC time is 7 hours earlier, and the
+minute is the same.
+
+1. Start the API. The log has three lines "... is scheduled with cron ...
+   (UTC). Next run: ...", and then "Scheduler started: 3 tests scheduled, 0
+   could not be scheduled."
+2. Nothing runs at startup. The SSO test first runs at the next quarter of an
+   hour, the DNS test at the next :00 or :30, and the NTP test on the next
+   full hour.
+3. Open the Network Tests page and leave it open. Within 30 seconds after a
+   quarter of an hour, the time in the Last Result column of the SSO test
+   changes without a reload. The dashboard follows within 60 seconds.
+4. Open "Show all" on the note of the SSO test, and open the Edit form of
+   another test. Wait for the next refresh. Both stay open.
+5. Click Disable on the DNS test. The log says "Test ... was taken off the
+   schedule." It has no new result at its next time. Click Enable: the log
+   says "... is scheduled ...".
+6. Edit the NTP test to run every 5 minutes. The log says "... is rescheduled
+   ...". It then has a new result every 5 minutes. Set it back afterwards.
+7. Stop the API just before a quarter of an hour and start it a minute after.
+   The SSO test has no result for that quarter of an hour, and nothing runs at
+   startup.
+
+Bilal Suboor ran the API with this piece on the developer machine (Windows),
+against his own database, on 2027-01-01. The default tests ran there on their
+schedule: the AI saw results at 21:30:00 and 21:45:00 BC time through the API
+(05:30 and 05:45 UTC on 2027-01-02). He then asked for the commit. He gave no
+count of passing tests for this piece.

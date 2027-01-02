@@ -27,7 +27,10 @@ public record NetworkTestDefinitionDto(
     string? PolicyPrUrl,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    NetworkTestResultSummaryDto? LatestResult
+    NetworkTestResultSummaryDto? LatestResult,
+    // Why the test cannot be put on the schedule, or null when it can (feature 004).
+    // It is worked out from CronExpression with ScheduleCheck, the check the scheduler uses.
+    string? ScheduleProblem = null
 );
 
 public record NetworkTestResultSummaryDto(

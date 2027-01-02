@@ -12,6 +12,7 @@
  * Modified December 2026 by Bilal Suboor with Claude (feature 004): a tile
  * shows the time of the latest result in fixed BC time, its note, and a long
  * error message or note cut short until the tile is selected.
+ * A test that the scheduler cannot use shows "Not scheduled" with the reason.
  */
 
 import { useState } from 'react';
@@ -137,6 +138,12 @@ function TestTile({ test, isSelected, onClick }) {
       {result?.note && (
         <div className="hnw-test-tile__note">
           <strong>Note: </strong>{tileText(result.note, isSelected)}
+        </div>
+      )}
+      {/* the scheduler cannot use the cron expression, so the test never runs by itself */}
+      {test.scheduleProblem && (
+        <div className="hnw-test-tile__note hnw-test-tile__note--problem">
+          <strong>Not scheduled: </strong>{tileText(test.scheduleProblem, isSelected)}
         </div>
       )}
       {test.policyStatus === 'PrPending' && (

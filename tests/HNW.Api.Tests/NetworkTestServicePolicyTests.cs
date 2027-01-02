@@ -51,7 +51,7 @@ public class NetworkTestServicePolicyTests
 
     private static NetworkTestService NewService(ApplicationDbContext db, INetworkPolicyService policy) =>
         new(db,
-            new NoOpNetworkTestSchedulerService(NullLogger<NoOpNetworkTestSchedulerService>.Instance),
+            new IgnoringScheduler(),
             policy,
             NullLogger<NetworkTestService>.Instance);
 

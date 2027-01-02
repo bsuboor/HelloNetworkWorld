@@ -18,7 +18,6 @@ using HNW.Data;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
-using Quartz;
 using System.Text.Json;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -50,14 +49,6 @@ builder.Services.AddDbContext<ApplicationDbContext>(options =>
 builder.Services.AddHealthChecks()
     .AddMySql(connectionString, name: "mariadb", tags: new[] { "ready" });
 
-// ── Quartz.NET Scheduler ─────────────────────────────────────────────────────
-builder.Services.AddQuartz(q =>
-{
-    // Job store: RAMJobStore for Phase 1 (simple, no HA)
-    // Switch to Quartz.Plugins.TimeZoneConverter + RAMJobStore for now
-});
-builder.Services.AddQuartzHostedService(q => q.WaitForJobsToComplete = true);
-
 // ── Controllers / Swagger ────────────────────────────────────────────────────
 builder.Services.AddControllers()
     .AddJsonOptions(o =>
@@ -78,8 +69,6 @@ builder.Services.AddProblemDetails();
 builder.Services.AddScoped<INetworkTestService, NetworkTestService>();
 builder.Services.AddScoped<IReferenceLinkService, ReferenceLinkService>();
 builder.Services.AddScoped<NetworkTestSeeder>();
-// Scheduler hook: a do-nothing implementation until feature 004 replaces it with Quartz.NET
-builder.Services.AddSingleton<INetworkTestSchedulerService, NoOpNetworkTestSchedulerService>();
 // Network policy hook: a do-nothing implementation until feature 007 replaces it
 builder.Services.AddSingleton<INetworkPolicyService, NoOpNetworkPolicyService>();
 
@@ -123,6 +112,11 @@ builder.Services.AddOptions<RunNowOptions>()
     .ValidateOnStart();
 builder.Services.AddSingleton<RunNowGate>();
 builder.Services.AddScoped<INetworkTestRunNowService, NetworkTestRunNowService>();
+
+// ── Scheduler (feature 004) ──────────────────────────────────────────────────
+// Quartz.NET, the job that runs a test, the hook that feature 003 calls when a
+// test changes, and the sync at startup and every minute
+builder.Services.AddNetworkTestScheduling(builder.Configuration);
 
 // ── HTTP Pipeline ─────────────────────────────────────────────────────────────
 var app = builder.Build();

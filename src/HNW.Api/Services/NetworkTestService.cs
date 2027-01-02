@@ -307,7 +307,8 @@ public class NetworkTestService(
                 ErrorMessage: last.ErrorMessage,
                 ExecutedAt:   last.ExecutedAt,
                 Note:         last.Note
-            )
+            ),
+            ScheduleProblem: ScheduleCheck.ProblemFor(d.CronExpression)
         );
 
 } // end NetworkTestService

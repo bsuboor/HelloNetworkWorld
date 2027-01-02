@@ -630,3 +630,16 @@ body {
   margin-top: 4px;
   overflow-wrap: anywhere;
 }
+
+/* The Schedule column: the reason under the cron expression when the test
+   cannot be scheduled (feature 004, piece 8) */
+.hnw-table__schedule {
+  white-space: nowrap;
+}
+
+/* The status of an enabled test that the scheduler cannot use */
+.hnw-badge--unscheduled { background: #fde8e9; color: #8c0a16; }
+
+.hnw-test-tile__note--problem {
+  color: #8c0a16;
+}

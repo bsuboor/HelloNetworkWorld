@@ -22,6 +22,7 @@
  * run ends in any way, and a line above the table says what happened. The
  * table shows the error message or the note of the latest result, and result
  * times are in fixed BC time.
+ * A test that the scheduler cannot use is marked "Not scheduled", with the reason.
  */
 
 import { useState } from "react";
@@ -388,13 +389,15 @@ export default function TestsPage() {
   const svcLabel = (type) =>
     SERVICE_TYPES.find((s) => s.value === type)?.label ?? type;
 
-  // badge state from the API's latestResult: disabled, pending (never run), pass or fail
+  // badge state: disabled, not scheduled (the scheduler cannot use the cron expression, so
+  // the test never runs by itself), pending (never run), pass or fail from the latest result
   const statusOf = (t) => {
-    if (!t.isEnabled)    return "disabled";
+    if (!t.isEnabled)      return "disabled";
+    if (t.scheduleProblem) return "unscheduled";
     if (!t.latestResult) return "pending";
     return t.latestResult.isSuccess ? "pass" : "fail";
   };
-  const STATUS_LABELS = { disabled: "Disabled", pending: "Pending", pass: "Pass", fail: "Fail" };
+  const STATUS_LABELS = { disabled: "Disabled", unscheduled: "Not scheduled", pending: "Pending", pass: "Pass", fail: "Fail" };
 
   return (
     <>
@@ -468,7 +471,9 @@ export default function TestsPage() {
                   {t.destination}:{t.port ?? "—"}
                 </td>
                 <td>{svcLabel(t.serviceType)}</td>
-                <td style={{ fontSize: "0.8125rem", fontFamily: "monospace" }}>{t.cronExpression}</td>
+                <td className="hnw-table__schedule" style={{ fontSize: "0.8125rem" }}>
+                  <span style={{ fontFamily: "monospace" }}>{t.cronExpression}</span>
+                </td>
                 <td>
                   <span className={`hnw-badge hnw-badge--${statusOf(t)}`}>
                     {STATUS_LABELS[statusOf(t)]}
@@ -481,6 +486,12 @@ export default function TestsPage() {
                       ? latencyAndTime(t.latestResult.latencyMs, formatBcTime(t.latestResult.executedAt))
                       : "—"}
                   </div>
+                  {/* why the scheduler cannot use the cron expression of this test */}
+                  {t.scheduleProblem && (
+                    <div className="hnw-result-detail hnw-result-detail--error">
+                      <ExpandableText text={t.scheduleProblem} label="Not scheduled" />
+                    </div>
+                  )}
                   {/* why the latest result failed, cut short when it is long */}
                   {t.latestResult && !t.latestResult.isSuccess && t.latestResult.errorMessage && (
                     <div className="hnw-result-detail hnw-result-detail--error">
