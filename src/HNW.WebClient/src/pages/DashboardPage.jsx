@@ -13,6 +13,8 @@
  * shows the time of the latest result in fixed BC time, its note, and a long
  * error message or note cut short until the tile is selected.
  * A test that the scheduler cannot use shows "Not scheduled" with the reason.
+ * A banner says when scheduled runs are switched off or the scheduler has stopped.
+ * When the tests cannot be read, the page says so, and shows no zeros and no "no tests" message.
  */
 
 import { useState } from 'react';
@@ -21,6 +23,8 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContai
 import { getNetworkTests, getTestResultSummary } from '../api/networkTestsApi.js';
 import { formatBcTime } from '../utils/bcTime.js';
 import { shortenText } from '../utils/resultText.js';
+import SchedulerBanner from '../components/SchedulerBanner.jsx';
+import { LOAD_LOADING, canShowTests, testsLoadMessage, testsLoadState } from '../utils/testsLoad.js';
 
 // ── BC GOV COLOUR PALETTE ────────────────────────────────────────────────────
 const COLOUR_PASS    = '#2E8540'; // BC Gov green
@@ -33,13 +37,19 @@ export default function DashboardPage() {
   const refreshMs = (window.__env__?.refreshIntervalSeconds ?? 60) * 1000;
   const [selectedTestId, setSelectedTestId] = useState(null);
 
-  const { data: tests = [], isLoading } = useQuery({
+  const testsQuery = useQuery({
     queryKey: ['network-tests'],
     queryFn: getNetworkTests,
     refetchInterval: refreshMs,
   });
 
-  if (isLoading) return <LoadingSpinner />;
+  // "Could not be read" is its own state. It must never look like "there are no
+  // tests": no zeros in the boxes, and no invitation to add a first test.
+  const loadState = testsLoadState(testsQuery);
+  const loadMessage = testsLoadMessage(loadState, testsQuery.dataUpdatedAt);
+  const tests = testsQuery.data ?? [];
+
+  if (loadState === LOAD_LOADING) return <LoadingSpinner />;
 
   const passing = tests.filter(t => t.latestResult?.isSuccess === true).length;
   const failing = tests.filter(t => t.latestResult?.isSuccess === false).length;
@@ -49,6 +59,17 @@ export default function DashboardPage() {
     <div className="hnw-dashboard">
       <h1>Network Health Dashboard</h1>
 
+      {/* shown only when scheduled runs are switched off or the scheduler has stopped */}
+      <SchedulerBanner />
+
+      {/* the tests could not be read, or could not be read again */}
+      {loadMessage && (
+        <div className={`hnw-alert hnw-alert--${loadMessage.kind}`} role="alert">{loadMessage.text}</div>
+      )}
+
+      {/* numbers and tiles only when the tests were read at least once */}
+      {canShowTests(loadState) && (
+      <>
       {/* ── SUMMARY CARDS ────────────────────────────────────────── */}
       <div className="hnw-summary-cards">
         <SummaryCard label="Total Tests"  value={tests.length}  />
@@ -80,6 +101,8 @@ export default function DashboardPage() {
 
       {/* ── TRENDLINE CHART (expanded on tile click) ─────────────── */}
       {selectedTestId && <TrendlineChart testId={selectedTestId} />}
+      </>
+      )}
     </div>
   );
 } // end DashboardPage

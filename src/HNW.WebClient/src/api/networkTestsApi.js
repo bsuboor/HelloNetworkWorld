@@ -116,6 +116,15 @@ export const runNetworkTestNow = async (id) => {
   return data;
 };
 
+// ── NETWORK HEALTH ───────────────────────────────────────────────────────────
+
+// returns the report of GET /health/network: { overallStatus, message, checkedAt, detail,
+// scheduler: { state, message, lastSyncAt }, counts, tests }. The API always answers 200.
+export const getNetworkHealth = async () => {
+  const { data } = await client.get('/health/network');
+  return data;
+};
+
 // ── REFERENCE LINKS (documentation hub) ─────────────────────────────────────
 
 // returns all reference links (category + URL + description)

@@ -34,7 +34,8 @@ public class NetworkTestScheduler(
     ISchedulerFactory schedulerFactory,
     IScheduledTestSource tests,
     IOptions<SchedulerOptions> options,
-    ILogger<NetworkTestScheduler> logger) : INetworkTestSchedulerService
+    TimeProvider clock,
+    ILogger<NetworkTestScheduler> logger) : INetworkTestSchedulerService, ISchedulerStatusSource
 {
     // ── CONSTANTS ────────────────────────────────────────────────────────────
 
@@ -52,6 +53,11 @@ public class NetworkTestScheduler(
     // Tests that were refused, with the expression that was refused. A refusal
     // is logged once, not every minute.
     private readonly ConcurrentDictionary<Guid, string> _refused = new();
+
+    // for the state of the scheduler (GET /health/network): when this object was
+    // made, and the last time a sync ended without an error, as UTC ticks (0 = never)
+    private readonly DateTimeOffset _createdAt = clock.GetUtcNow();
+    private long _lastSyncTicks;
 
     // ── KEYS ─────────────────────────────────────────────────────────────────
 
@@ -160,12 +166,57 @@ public class NetworkTestScheduler(
             foreach (var id in _refused.Keys.Where(id => !wantedIds.Contains(id.ToString())).ToList())
                 _refused.TryRemove(id, out _);
 
+            Interlocked.Exchange(ref _lastSyncTicks, clock.GetUtcNow().UtcTicks);
+
             return new ScheduleSyncReport(scheduled, refused, added, changed, removed);
         }
         finally
         {
             _lock.Release();
         }
+    }
+
+    // ── STATE (ISchedulerStatusSource) ────────────────────────────────────────
+
+    public const string RunningMessage     = "Tests run on their schedule.";
+    public const string StartingMessage    = "The scheduler is starting.";
+    public const string SwitchedOffMessage =
+        "Scheduled runs are switched off in this process (Scheduler:Enabled is false). " +
+        "No test runs on its schedule here. The Run button still works.";
+    public const string NotStartedMessage  =
+        "Scheduled tests are not running: the scheduler inside the API is not started.";
+
+    // The text for a scheduler that cannot read the list of tests, which is what a
+    // database that is down looks like. It says first what it means for the tests.
+    public static string SyncStoppedMessage(DateTimeOffset? lastSyncAt) =>
+        "Scheduled tests may not be running: the scheduler has not been able to read the list of tests since " +
+        (lastSyncAt is null ? "the API started." : $"{lastSyncAt.Value.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC.");
+
+    // Returns the state of the scheduler now. When it is switched off, Quartz is
+    // not touched. It does not wait for the lock: it only reads.
+    public async Task<SchedulerStatus> GetStatusAsync(CancellationToken ct = default)
+    {
+        if (!options.Value.Enabled)
+            return new SchedulerStatus(SchedulerState.SwitchedOff, SwitchedOffMessage, null);
+
+        var now = clock.GetUtcNow();
+        var ticks = Interlocked.Read(ref _lastSyncTicks);
+        DateTimeOffset? lastSyncAt = ticks == 0 ? null : new DateTimeOffset(ticks, TimeSpan.Zero);
+
+        var quartz = await schedulerFactory.GetScheduler(ct);
+        var quartzRuns = quartz.IsStarted && !quartz.InStandbyMode && !quartz.IsShutdown;
+        var syncIsRecent = lastSyncAt is not null && now - lastSyncAt <= SchedulerOptions.SyncIsLateAfter;
+
+        if (quartzRuns && syncIsRecent)
+            return new SchedulerStatus(SchedulerState.Running, RunningMessage, lastSyncAt);
+
+        // just after the API has started, neither has had the time yet
+        if (now - _createdAt <= SchedulerOptions.SyncIsLateAfter)
+            return new SchedulerStatus(SchedulerState.Starting, StartingMessage, lastSyncAt);
+
+        return quartzRuns
+            ? new SchedulerStatus(SchedulerState.Stopped, SyncStoppedMessage(lastSyncAt), lastSyncAt, SchedulerProblem.CannotReadTests)
+            : new SchedulerStatus(SchedulerState.Stopped, NotStartedMessage, lastSyncAt, SchedulerProblem.NotRunning);
     }
 
     // ── ONE TEST ─────────────────────────────────────────────────────────────

@@ -186,6 +186,9 @@ public class NetworkTestSchedulerTests
         private readonly ServiceProvider _provider;
 
         public LogCollector Logs { get; } = new();
+
+        // starts at the real time and moves only when a test moves it
+        public MutableClock Clock { get; } = new(DateTimeOffset.UtcNow);
         public CountingProbe Probe { get; } = new();
         public GatedSource Source { get; private set; } = null!;
 
@@ -212,7 +215,7 @@ public class NetworkTestSchedulerTests
             services.AddSingleton<TestRunLocks>();
             services.AddSingleton(new ProbeLocation("test-site"));
             services.AddOptions<StateChangeOptions>();
-            services.AddSingleton(TimeProvider.System);
+            services.AddSingleton<TimeProvider>(Clock);
             if (failingExecution) services.AddScoped<INetworkTestExecutionService, FailingExecution>();
             else services.AddScoped<INetworkTestExecutionService, NetworkTestExecutionService>();
 
@@ -833,6 +836,132 @@ public class NetworkTestSchedulerTests
         await syncService.SyncOnceAsync(isFirst: false, CancellationToken.None);
         Assert.Equal(Every30, await harness.ScheduledCronAsync(id));
         Assert.Single(harness.Logs.With(LogLevel.Information, "brought up to date"));
+    }
+
+    // ── THE STATE OF THE SCHEDULER (for GET /health/network) ─────────────────
+
+    // Quartz runs and the schedule was compared with the table lately: Running
+    [Fact]
+    public async Task State_is_running_when_quartz_runs_and_the_sync_is_recent()
+    {
+        await using var harness = new Harness();
+        await harness.StartQuartzAsync();
+        await harness.Scheduler.SyncAsync();
+        harness.Clock.Advance(TimeSpan.FromMinutes(3));   // the last moment that still counts as lately
+
+        var status = await harness.Scheduler.GetStatusAsync();
+
+        Assert.Equal(SchedulerState.Running, status.State);
+        Assert.Equal(SchedulerProblem.None, status.Problem);
+        Assert.Equal(NetworkTestScheduler.RunningMessage, status.Message);
+        Assert.Equal(harness.Clock.GetUtcNow().AddMinutes(-3), status.LastSyncAt);
+    }
+
+    // the API has just started, and Quartz or the first sync is not there yet: Starting
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task State_is_starting_just_after_the_start(bool quartzStarted, bool synced)
+    {
+        await using var harness = new Harness();
+        if (quartzStarted) await harness.StartQuartzAsync();
+        if (synced) await harness.Scheduler.SyncAsync();
+        harness.Clock.Advance(TimeSpan.FromMinutes(3));
+
+        var status = await harness.Scheduler.GetStatusAsync();
+
+        Assert.Equal(SchedulerState.Starting, status.State);
+        Assert.Equal(NetworkTestScheduler.StartingMessage, status.Message);
+    }
+
+    // the re-read has stopped: after three missed re-reads the scheduler counts as stopped
+    [Fact]
+    public async Task State_is_stopped_when_the_sync_has_stopped()
+    {
+        await using var harness = new Harness();
+        await harness.StartQuartzAsync();
+        await harness.Scheduler.SyncAsync();
+        var lastSync = harness.Clock.GetUtcNow();
+        harness.Clock.Advance(TimeSpan.FromMinutes(3) + TimeSpan.FromSeconds(1));
+
+        var stopped = await harness.Scheduler.GetStatusAsync();
+
+        Assert.Equal(SchedulerState.Stopped, stopped.State);
+        Assert.Equal(NetworkTestScheduler.SyncStoppedMessage(lastSync), stopped.Message);
+        Assert.StartsWith("Scheduled tests may not be running: the scheduler has not been able to read the list of tests since 2", stopped.Message);
+        Assert.EndsWith(" UTC.", stopped.Message);
+        Assert.Equal(SchedulerProblem.CannotReadTests, stopped.Problem);
+        Assert.Equal(lastSync, stopped.LastSyncAt);
+
+        // one sync later it is running again
+        await harness.Scheduler.SyncAsync();
+        Assert.Equal(SchedulerState.Running, (await harness.Scheduler.GetStatusAsync()).State);
+    }
+
+    // the sync never worked, for example because the database was never reachable
+    [Fact]
+    public async Task State_is_stopped_when_the_sync_never_worked()
+    {
+        await using var harness = new Harness();
+        await harness.StartQuartzAsync();
+        harness.Clock.Advance(TimeSpan.FromMinutes(3) + TimeSpan.FromSeconds(1));
+
+        var status = await harness.Scheduler.GetStatusAsync();
+
+        Assert.Equal(SchedulerState.Stopped, status.State);
+        Assert.Equal(NetworkTestScheduler.SyncStoppedMessage(null), status.Message);
+        Assert.Equal("Scheduled tests may not be running: the scheduler has not been able to read the list of tests " +
+                     "since the API started.", status.Message);
+        Assert.Equal(SchedulerProblem.CannotReadTests, status.Problem);
+        Assert.Null(status.LastSyncAt);
+    }
+
+    // Quartz is not running, although the switch is on: never started, paused, or shut down
+    [Theory]
+    [InlineData("never started")]
+    [InlineData("paused")]
+    [InlineData("shut down")]
+    public async Task State_is_stopped_when_quartz_does_not_run(string how)
+    {
+        await using var harness = new Harness();
+        var quartz = await harness.QuartzAsync();
+        if (how != "never started") await quartz.Start();
+        if (how == "paused") await quartz.Standby();
+        if (how == "shut down") await quartz.Shutdown();
+        harness.Clock.Advance(TimeSpan.FromMinutes(3) + TimeSpan.FromSeconds(1));
+        if (how != "shut down") await harness.Scheduler.SyncAsync();   // the re-read itself still works
+
+        var status = await harness.Scheduler.GetStatusAsync();
+
+        Assert.Equal(SchedulerState.Stopped, status.State);
+        Assert.Equal(NetworkTestScheduler.NotStartedMessage, status.Message);
+        Assert.Equal("Scheduled tests are not running: the scheduler inside the API is not started.", status.Message);
+        Assert.Equal(SchedulerProblem.NotRunning, status.Problem);
+    }
+
+    // switched off is its own state, and asking for it does not create Quartz
+    [Fact]
+    public async Task State_is_switched_off_when_the_switch_is_off()
+    {
+        await using var harness = new Harness(enabled: false);
+        harness.Clock.Advance(TimeSpan.FromHours(1));
+
+        var status = await harness.Scheduler.GetStatusAsync();
+
+        Assert.Equal(SchedulerState.SwitchedOff, status.State);
+        Assert.Equal(NetworkTestScheduler.SwitchedOffMessage, status.Message);
+        Assert.Null(status.LastSyncAt);
+        Assert.False(await harness.QuartzWasCreatedAsync());
+    }
+
+    // the health report asks the scheduler itself, not a second object
+    [Fact]
+    public async Task Status_source_is_the_scheduler()
+    {
+        await using var harness = new Harness();
+
+        Assert.Same(harness.Scheduler, harness.Get<ISchedulerStatusSource>());
     }
 
     // ── THE JOB ──────────────────────────────────────────────────────────────

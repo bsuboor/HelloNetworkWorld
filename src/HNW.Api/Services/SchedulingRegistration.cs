@@ -55,6 +55,7 @@ public static class SchedulingRegistration
         services.AddSingleton<IScheduledTestSource, DatabaseScheduledTestSource>();
         services.AddSingleton<NetworkTestScheduler>();
         services.AddSingleton<INetworkTestSchedulerService>(provider => provider.GetRequiredService<NetworkTestScheduler>());
+        services.AddSingleton<ISchedulerStatusSource>(provider => provider.GetRequiredService<NetworkTestScheduler>());
 
         // after the Quartz hosted service, so the first sync finds a scheduler
         services.AddHostedService<ScheduleSyncService>();

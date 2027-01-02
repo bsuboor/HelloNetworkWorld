@@ -12,14 +12,23 @@ from feature 003, which ended at D74.
 
 ## Start here in a new session
 
-Last updated 2027-01-01, with the commit after piece 8. This section and the ones up to "Agreed
+Last updated 2027-01-02, with piece 9. This section and the ones up to "Agreed
 before building" hold everything that was agreed outside the code.
 
 ### Where the work is
 
-Pieces 1 to 8 are done. Every enabled test now runs on its schedule, and can
-also be run from the page with the Run button. Results are saved and shown.
-**Piece 9, `GET /health/network` with real data, is next.**
+Pieces 1 to 9 are done. Every enabled test runs on its schedule, and can also
+be run from the page with the Run button. Results are saved and shown, and
+`GET /health/network` reports them. **Piece 10, the summary of this log and
+the `AI/` tracking files, is next.** It holds no code.
+
+**Two things to fix soon, each as a commit of its own.** Bilal Suboor decided
+this on 2027-01-02. Neither is started.
+
+| What | When | Where |
+|------|------|-------|
+| An unexpected error of the API shows its text to the caller | **Before any deployment** | G9 |
+| The dashboard counts a disabled test as Pending | Soon | G10 |
 
 "What passes and what fails" below is the one rule that all probes follow. Read
 it before changing what any probe accepts.
@@ -47,25 +56,14 @@ AI's plan, not yet reviewed, and can change when the piece is built.
 | 6 | `POST /api/network-tests/{id}/run-now` and the Run button | Done, `329af72` | First real result in the browser |
 | 7 | Convert cron to Quartz format | Done, `e68b4f8` | `*/60` and weekday numbers are correct |
 | 8 | Quartz job and scheduler, load all tests at startup, delete the no-op | Done, `7b0c55a` | The log shows 3 scheduled jobs |
-| 9 | `GET /health/network` with real data | Next | The JSON matches FR-004-08 |
-| 10 | Summary of this log, and the `AI/` tracking files | Not started | Documents only |
+| 9 | `GET /health/network` with real data | Done. Find the hash with `git log --oneline` | The JSON matches FR-004-08 |
+| 10 | Summary of this log, and the `AI/` tracking files | Next | Documents only |
 
-One small commit sits between pieces 8 and 9: the online revocation check of
-the HTTP and OIDC probes is set to off in the code (D147).
+One small commit sits between pieces 8 and 9, `8533fc1`: the online revocation
+check of the HTTP and OIDC probes is set to off in the code (D147).
 
 Run-now (piece 6) comes before the scheduler (piece 8) on purpose. Results are
 then known to work, so a failure in piece 8 is a scheduling problem.
-
-**Piece 9, health endpoint.**
-
-- To handle: nothing on the page shows that the scheduler is switched off
-  (`Scheduler:Enabled`, D144). `/health/network` is the place to show it.
-- To know: a test can be enabled and still never run, when its cron expression
-  cannot be scheduled (D137). `ScheduleCheck.ProblemFor` gives the reason.
-- Agreed: it always returns HTTP 200. If it returned an error code, an outage
-  outside the cluster could make OpenShift restart a healthy API.
-- Proposed: `Healthy` when all pass, `Degraded` when some fail, `Unhealthy` when
-  all fail. Disabled tests are left out, and a test with no result is `Pending`.
 
 ### How the work is done
 
@@ -94,7 +92,7 @@ These are Bilal Suboor's rules for this feature:
 - Install the .NET 10 SDK with the script at `https://dot.net/v1/dotnet-install.sh`.
   The network must allow `api.nuget.org`, `builds.dotnet.microsoft.com` and
   `dot.net`.
-- Run `dotnet test HNW.sln` on a copy of the repo. Expect 947 passing after piece 8 (D147).
+- Run `dotnet test HNW.sln` on a copy of the repo. Expect 1022 passing at piece 9.
 - When the AI runs on the Windows machine instead, Linux is covered with the
   `mcr.microsoft.com/dotnet/sdk:10.0` image in Podman. The repo is copied first
   and the copy is mounted read-only, so the Linux build never writes to the
@@ -137,6 +135,8 @@ dotnet ef migrations add <Name> --project src/HNW.Data --startup-project src/HNW
 | R11 | Should a refusing NTP server (`DENY` or `RSTR`) fail instead of passing with a note? It is the one case where the rule in "What passes and what fails" is a close call. | D101 |
 | R12 | How many results in a row should confirm a state change: 1, as FR-004-06 says, or 2, so that one odd result records nothing? It is a setting, and the default is 1 until this is answered. | AD1 |
 | R13 | Run-now is public in phase 1: anyone who can reach the API can make it contact the target of a test. Piece 6 allows one run-now per test and 5 at once over all tests (`RunNow:MaxConcurrentRuns`), and does not stop runs one after another (L9). Is that enough until sign-in with Keycloak, or should run-now need sign-in, or the whole API a rate limit, before it is deployed? | D119, L9 |
+| R14 | `GET /health/network` answers `"overallStatus": "Unknown"` when no test is enabled, or none has a result yet. Feature 001 expects `"Healthy"` with an empty list (FR-001-06 and its criterion). "Healthy" without a single result would claim something nobody checked. Is "Unknown" accepted? | D149 |
+| R15 | `GET /health/network` gives the name, destination and error message of every test to a caller without a login, as FR-004-08 asks. When the API gets a login (feature 006), should this endpoint need one too, or be set to `Summary`? It must be decided before feature 006 is deployed. | D153, G7 |
 
 ---
 
@@ -617,6 +617,75 @@ build one, but the API accepts it.
   answers 400. A test in `QuartzCronTests` pins today's behaviour and says
   what to do when it starts to fail.
 
+### G7. The detail of `/health/network` must be reviewed before the API gets a login
+
+`NetworkHealth:Detail` is `Full` (D153). The endpoint then gives the name, the
+destination and the latest error message of every enabled test to anyone who
+can reach it. Today `GET /api/network-tests` gives the same to the same
+caller, so nothing new is shown.
+
+- When the API gets a login (phase 2, feature 006), that endpoint will be
+  closed. A health endpoint usually stays open. If this one stays open with
+  `Full`, it will be the one place that still gives internal host names to
+  anyone.
+- To do before feature 006 is deployed: decide whether `/health/network` needs
+  a login as well, or set `NetworkHealth__Detail=Summary` in the deployment.
+  The setting needs no code change.
+- Bilal Suboor asked on 2027-01-01 that this is recorded. It is a question for
+  Ryan (R15).
+
+### G8. Making a database context can open a connection of its own
+
+Found in piece 9 (D154). With MariaDB stopped, making an `ApplicationDbContext`
+threw "Unable to connect to any of the specified MySQL hosts", before any
+query was run. `Program.cs` registers the context with
+`ServerVersion.AutoDetect(connectionString)`, which asks the database server
+for its version.
+
+- What this suggests, and was not measured further: the version is asked for
+  each time a context is made, which is once for every request. That would be
+  one extra connection to the database for every request.
+- The line is from feature 001 and was not changed. The usual fix is to give
+  the version as a fixed value, such as `new MariaDbServerVersion(new
+  Version(10, 11))`.
+- What piece 9 did about it: the health service makes its context inside its
+  own error handling. The scheduler and the job already did.
+
+### G9. An unexpected error of the API shows its text to the caller
+
+Seen in piece 9. With the database stopped, the first version of
+`/health/network` answered 500 with `"detail": "Unable to connect to any of
+the specified MySQL hosts."` (D154). That answer came from
+`GlobalExceptionHandler`, from feature 001, which puts the message of any
+unexpected exception into the answer, for every endpoint. The other endpoints
+were not called with the database stopped; the code is the same for them.
+
+- Effect: a caller without a login can read internal details in an error, such
+  as the kind of database. Other errors could show more.
+- What piece 9 did about it: `/health/network` never shows such a text (D154),
+  and the pages do not show the API's message for a failed read (D157).
+- Not changed: the handler itself. The usual fix is a fixed sentence for a 500,
+  with the details only in the log.
+- **To fix soon, as a commit of its own, and before any deployment.** Bilal
+  Suboor decided this on 2027-01-02.
+
+### G10. The dashboard counts a disabled test as Pending
+
+Seen in piece 9. The dashboard counts every test in its four boxes. A disabled
+test with no result is counted as "Pending", and a disabled test with a result
+as "Passing" or "Failing". With three enabled tests and three disabled ones
+without a result, it showed "6 total, 4 pending". A disabled test also has a
+tile.
+
+- Effect: "Pending" on the dashboard looks like tests that are about to run,
+  when some of them will never run while they are disabled. The numbers of the
+  dashboard and of `/health/network` differ: the report leaves disabled tests
+  out and counts them on their own (D149).
+- It was so before piece 9, in the dashboard of feature 003, and was not
+  changed.
+- **To fix soon, as a commit of its own.** Bilal Suboor decided this on
+  2027-01-02.
+
 ---
 
 ## Open questions
@@ -710,13 +779,10 @@ them.
 
 ## Agreed before building
 
-Bilal Suboor decided these on 2026-12-31. They are not built yet. Each one gets
-a full entry, with pros, cons and rejected alternatives, in the piece that
-builds it, and its row is then removed from this table.
-
-| Piece | Decision |
-|-------|----------|
-| 9 | `/health/network` always returns HTTP 200, with the status in the JSON. |
+Bilal Suboor decided a list of things on 2026-12-31, before they were built.
+Each one got a full entry, with pros, cons and rejected alternatives, in the
+piece that built it, and was then removed from this list. All of them are
+built now, and the list is empty.
 
 ---
 
@@ -2832,3 +2898,461 @@ package folder of the Windows machine mounted read-only):
 
 Checked by Bilal Suboor on the developer machine (Windows) on 2027-01-01: all 947
 tests pass.
+
+---
+
+## Piece 9: `GET /health/network`
+
+**Commit**: `feat(004): add the network health report`
+
+### What was built
+
+| File | Change |
+|------|--------|
+| `Services/NetworkHealthService.cs` | New. Reads the enabled tests and their latest results, and builds the report. |
+| `Services/INetworkHealthService.cs` | New. The report and its parts, and the names of the statuses. |
+| `Services/NetworkHealthOptions.cs` | New. Reads `NetworkHealth:Detail`. |
+| `Services/ISchedulerStatusSource.cs` | New. The state of the scheduler: Running, Starting, SwitchedOff or Stopped. |
+| `Infrastructure/NetworkHealthEndpoint.cs` | New. Maps the endpoint. |
+| `Services/NetworkTestScheduler.cs`, `SchedulerOptions.cs`, `SchedulingRegistration.cs` | The scheduler reports its state. |
+| `Program.cs`, `appsettings.json` | The stub of feature 001 is replaced. The new setting, with its default of `Full`. |
+| `HNW.WebClient/src/components/SchedulerBanner.jsx`, `utils/schedulerBanner.js` | New. A banner when scheduled runs are switched off or the scheduler has stopped. |
+| `HNW.WebClient/src/utils/testsLoad.js` | New. What the pages show when the tests cannot be read (D157). |
+| `HNW.WebClient/src/pages/TestsPage.jsx`, `DashboardPage.jsx`, `api/networkTestsApi.js` | The banner on both pages, and the call that reads the report. |
+| `tests/HNW.Api.Tests/NetworkHealthServiceTests.cs`, `MutableClock.cs` | New. |
+| `tests/HNW.Api.Tests/NetworkTestSchedulerTests.cs` | Tests for the state of the scheduler. |
+| `HNW.WebClient/src/utils/schedulerBanner.test.js`, `testsLoad.test.js` | New. |
+
+No migration and no new package.
+
+### Why it was built this way
+
+The endpoint answers one question for a person or a monitoring tool: can the
+API reach what it is meant to reach, and is the answer fresh? A result alone
+does not say that. A test that passed three days ago and has not run since
+looks the same as one that passed a minute ago. So the report also says
+whether the scheduler is running, and flags a result that is too old for the
+schedule of its test.
+
+It must never be mistaken for the health of the API itself. OpenShift restarts
+a container that says it is unhealthy. A target outside the cluster that is
+down is not a reason to restart the API.
+
+### What the answer looks like
+
+```json
+{
+  "overallStatus": "Degraded",
+  "message": "1 of 2 tests with a result are failing. 1 test has no result yet.",
+  "checkedAt": "2027-01-02T06:30:29+00:00",
+  "detail": "Full",
+  "scheduler": { "state": "Running", "message": "Tests run on their schedule.", "lastSyncAt": "..." },
+  "counts": { "enabled": 3, "healthy": 1, "unhealthy": 1, "pending": 1, "notScheduled": 0, "stale": 0, "disabled": 3 },
+  "tests": [
+    { "id": "...", "name": "...", "destination": "...", "status": "Unhealthy", "lastChecked": "...", "errorMessage": "Connection refused by 127.0.0.1 on port 1.", "stale": false },
+    { "id": "...", "name": "...", "destination": "...", "status": "Healthy", "lastChecked": "...", "latencyMs": 0, "stale": false },
+    { "id": "...", "name": "...", "destination": "...", "status": "Pending", "stale": false }
+  ]
+}
+```
+
+`overallStatus` and the fields `id`, `name`, `destination`, `status`,
+`lastChecked`, `latencyMs` and `errorMessage` are FR-004-08. The rest are
+additions. A field without a value is left out, as in the example of
+FR-004-08. Times are UTC.
+
+### Decisions
+
+#### D148. Always HTTP 200, and not a health check of ASP.NET Core
+
+The 200 was agreed before building.
+
+- The status is in the JSON. The HTTP status is 200 for Healthy, Degraded,
+  Unhealthy and Unknown, and also when the database cannot be read (D154).
+- `/health/network` is a plain endpoint. It is not registered as a health
+  check, so it cannot become part of `/health/live` or `/health/ready`, which
+  the container and OpenShift use. Those two are unchanged.
+- The answer has `Cache-Control: no-store`, because it is only right for the
+  moment it was made.
+- Pros: a target that is down can never make OpenShift restart the API or take
+  it out of service.
+- Cons: a tool that looks only at the HTTP status sees nothing. It must read
+  `overallStatus`.
+- Rejected, 503 when the status is not Healthy: exactly the risk above, if
+  someone ever points a probe at this address.
+
+#### D149. The overall status is judged from the tests that have a result
+
+Bilal Suboor decided the "Unknown" part on 2027-01-01.
+
+| Situation | `overallStatus` |
+|-----------|-----------------|
+| Every test with a result passed, and nothing is flagged | Healthy |
+| Some failed and some passed, or every one passed and something is flagged | Degraded |
+| Every test with a result failed | Unhealthy |
+| No test is enabled, or no enabled test has a result | Unknown |
+
+- A flag is: a stale test (D151), a test that cannot be scheduled (D150), or a
+  scheduler that has stopped (D152).
+- **Some failed and the rest are Pending: Unhealthy.** Every test that has a
+  result failed. A Pending test is not judged, so it can neither raise nor
+  lower the status. For the same reason, some passed and the rest Pending is
+  Healthy.
+- Disabled tests are left out of the list and of the judgement. They are
+  counted in `counts.disabled`.
+- **Unknown, when there is nothing to judge, differs from feature 001.** Its
+  stub, and its criterion `curl .../health/network`, give "Healthy" with an
+  empty list of tests. "Healthy" without a single result would claim something
+  that nobody has checked. This is a question for Ryan (R14).
+- `message` says the same in one or two sentences, for a person.
+- Rejected, "Degraded" for failed plus Pending: it would mean that a new test
+  which has not run yet makes an outage look milder.
+
+#### D150. The status of one test
+
+| `status` | When |
+|----------|------|
+| Healthy | Its latest result passed |
+| Unhealthy | Its latest result failed |
+| Pending | It has no result yet |
+| NotScheduled | The scheduler cannot use its cron expression (D137). `scheduleProblem` gives the reason. |
+
+- FR-004-08 shows Healthy and Unhealthy. Pending and NotScheduled are
+  additions.
+- A test that cannot be scheduled is NotScheduled also when it has a result
+  from the Run button. That result is still shown in `lastChecked`, but the
+  test is not judged by it: nothing will refresh it.
+
+#### D151. A result that is too old for its schedule is flagged as stale
+
+Bilal Suboor asked for this on 2027-01-01, and for the rule about a test that
+is enabled again.
+
+- A test has `"stale": true` and a `dueAt` time when a run was due at `dueAt`
+  and no result followed.
+- The rule: take the later of two times, the latest result and the last change
+  to the test. Find the next time on the schedule after it. The test is stale
+  when that time is more than the allowed time ago.
+- The allowed time is 4 minutes, which is how late a run may start (D141), plus
+  the probe timeout, plus 1 minute. With the default timeout that is 5 minutes
+  and 10 seconds.
+- `status` still shows the latest result. A stale test that last passed reads
+  "Healthy, stale". One stale test makes the overall status Degraded at the
+  most.
+- **A test that was disabled and then enabled again is not stale at once.**
+  Enabling it is a change, and sets `UpdatedAt`. It becomes stale only when a
+  run after that is missed. Tests cover it with fixed times, and through the
+  real `ToggleAsync` of feature 003.
+- A new test with no result is Pending, and stale once its first run is
+  missed.
+- It makes L10 visible: a daily test whose run was missed during a restart is
+  stale until its next run.
+- Cons: every change to a test sets `UpdatedAt`, also a new name. So an edit
+  can hide a missed run for up to one interval. A test that is enabled by a
+  change straight in the database, without `UpdatedAt`, is stale at once.
+- Rejected, a fixed age such as "older than one hour": wrong for a test that
+  runs every 5 minutes, and wrong for one that runs once a day.
+- Rejected, a "Stale" status in the place of Healthy or Unhealthy: the latest
+  result would be lost from the answer.
+
+#### D152. The report says whether the scheduler is running
+
+Bilal Suboor asked for this on 2027-01-01.
+
+| `scheduler.state` | When | Effect on the overall status |
+|-------------------|------|------------------------------|
+| Running | Quartz is started, and the schedule was compared with the table of tests in the last 3 minutes | None |
+| Starting | The API started less than 3 minutes ago, and one of the two is not there yet | None |
+| SwitchedOff | `Scheduler:Enabled` is false in this process | None alone |
+| Stopped | It should run and does not: Quartz is not started or is paused, or the comparison has not worked for 3 minutes | At least Degraded |
+
+- `scheduler.message` is a full sentence for each state, and for Stopped it is
+  also part of `message`.
+- For Stopped, `scheduler.problem` says why in one word: `NotRunning` (Quartz
+  is not started, or is paused), `CannotReadTests` (the schedule could not be
+  compared with the table of tests, which is what a database that is down
+  looks like), or `StateUnreadable`. `scheduler.lastSyncAt` is the last time
+  the comparison worked. A page makes its own words from these two (D155).
+- The sentence for Stopped says first what it means for the tests, for
+  example: "Scheduled tests may not be running: the scheduler has not been
+  able to read the list of tests since 2027-01-02 07:17:34 UTC." The first
+  version said "The schedule was last compared with the table of tests at
+  ...", which does not say what is wrong. Bilal Suboor asked for plain words
+  on 2027-01-02.
+- SwitchedOff alone does not change the overall status. AD3 allows another
+  process to do the scheduling. If nothing does, the results get old and the
+  tests become stale (D151), which does change it.
+- 3 minutes is three re-reads of the table (D136).
+- When the switch is off, asking for the state does not touch Quartz.
+
+#### D153. How much the report tells a caller who is not logged in
+
+Bilal Suboor decided on 2027-01-01: `Full` by default, with the setting ready.
+
+- The fields of FR-004-08 hold the name and the destination of each test, and
+  the error message of a failed one. Those can be internal host names,
+  addresses, ports and proxy names.
+- `NetworkHealth:Detail` has two values. `Full` is the default and is what the
+  spec asks for. `Summary` gives the overall status, the message, the counts
+  and the state of the scheduler, and for each test only `id`, `status`,
+  `lastChecked`, `stale` and `dueAt`.
+- Why `Full` is acceptable today: `GET /api/network-tests` gives the same
+  names, destinations and error messages to the same caller, without a login.
+- **This must be reviewed before the API gets a login (phase 2, feature
+  006).** A health endpoint usually stays open when the rest of an API is
+  closed. From that day, `Full` would make this endpoint the one place that
+  still gives the names to anyone. It is known gap G7 and a question for Ryan
+  (R15).
+- Never in the answer, at either level: where the probe ran (`Location`), the
+  stored target, a note, or the text of an exception.
+- Rejected, `Summary` as the default: it departs from FR-004-08, and feature
+  005 has the criterion "returns JSON matching the FR-004-08 schema".
+
+#### D154. A database that cannot be read gives "Unknown", still with 200
+
+- The report then has `overallStatus` "Unknown", the message "The test results
+  could not be read, so the status is not known.", no tests, and the state of
+  the scheduler. The error is written to the log. Its text is not in the
+  answer, because it can name the database server.
+- **`counts` is `null` then, not zeros.** Bilal Suboor asked for this on
+  2027-01-02. The first version gave a count of 0 for everything, which reads
+  as "there are no tests". `null` cannot be read that way. The field is
+  written as `"counts": null`, and is not left out, so a reader sees that it
+  was not forgotten.
+- `tests` is still an empty list then. The AI pointed out that an empty list
+  can be misread in the same way. Bilal Suboor decided on 2027-01-02 to leave
+  it as an empty list. A reader must look at `counts` or at `overallStatus`.
+- **A real run found a fault here.** The first version took the database
+  context in its constructor. With MariaDB stopped, the endpoint answered 500
+  with "Unable to connect to any of the specified MySQL hosts." The error came
+  when the context was made, before the error handling of the service had
+  started. The unit tests had only a failing query, which was caught. The
+  service now makes its context inside its own error handling, and tests fail
+  the connection as well as the query, also over HTTP.
+- `/health/ready` answers 503 in the same situation. That is its job.
+- See known gap G8 for what this showed about the database setup.
+
+#### D155. A banner on the pages when the scheduler is off or has stopped
+
+Bilal Suboor decided on 2027-01-01 to have it in this piece. It closes what
+piece 8 left open (D144).
+
+- The dashboard and the tests page read `/health/network` every 30 seconds.
+  SwitchedOff shows a yellow banner, and Stopped a red one. Running and
+  Starting show nothing.
+- **The red banner says first what it means, in plain words**, and shows the
+  time in BC time. Bilal Suboor asked for this on 2027-01-02, after he saw the
+  first version, which showed the sentence of the API with a UTC time. For a
+  database that is down it now reads: "Scheduled tests may not be running.
+  The scheduler has not been able to read the list of tests since 2027-01-02
+  00:17:34 BC time. The database may be down. Results on this page may be out
+  of date."
+- The page makes these words itself, from `scheduler.problem` and
+  `scheduler.lastSyncAt`, and does not cut a time out of a sentence. For a
+  reason it does not know, it still starts with "Scheduled tests may not be
+  running." and then adds the sentence of the API.
+- While the report is loading, or when it cannot be loaded, no banner is
+  shown. "We do not know" is not "the scheduler is off".
+- The rule is one small function with its own tests. The component around it
+  was seen in screenshots.
+- On a deployed page, this call has the same open problem as every other call
+  of the web client: the address of the API (feature 003, the gap about
+  `apiUrl`).
+
+#### D156. The scheduler has a clock, and the tests a clock they can move
+
+- `NetworkTestScheduler` now takes `TimeProvider`, like the execution service,
+  to know when it last compared the schedule with the table.
+- `MutableClock`, in the test project, shows the time a test gives it. The
+  tests of the state of the scheduler and of the stale flag do not wait.
+
+### How to check it
+
+```powershell
+dotnet build HNW.sln
+dotnet test HNW.sln
+cd src/HNW.WebClient
+npm test
+npm run build
+```
+
+Expect 1022 passing .NET tests: 947 from before and 75 new ones. Expect 200
+passing web tests: 159 from before and 41 new ones.
+
+With the API running: `curl http://localhost:5200/health/network`.
+
+For this piece the AI ran on the developer machine, not in a cloud workspace.
+
+Checked on the developer machine (Windows, .NET SDK 10.0.405) by the AI on
+2027-01-01:
+
+- All 1021 .NET tests pass, three times in a row. The web tests pass, and
+  `npm run build` succeeds.
+- Some tests start a real web server on a free local port and call the
+  endpoint over HTTP: the status is 200 for each of the four overall statuses,
+  the JSON has the field names of FR-004-08, and a field without a value is
+  left out.
+- **A real run**, with the API on port 5299 against a throwaway `mariadb:10.11`
+  container on port 3307 with a made-up password. The container was removed
+  afterwards. The developer's own database was not used. The three default
+  tests were disabled in that database at once. Every answer had HTTP 200.
+
+| Situation | `overallStatus` and message |
+|-----------|-----------------------------|
+| Fresh start: three tests, no result | Unknown. "No enabled test has a result yet, so there is nothing to judge." |
+| No test enabled | Unknown. "No test is enabled, so there is nothing to judge." |
+| One failed, two Pending | Unhealthy |
+| One failed, one passed, one Pending | Degraded. "1 of 2 tests with a result are failing. ..." |
+| One passed, one Pending | Healthy |
+| Plus a test for 31 February | Degraded. "... 1 test cannot be scheduled." |
+| The passing test given a result from 13 hours before, on a 12 hour schedule | Degraded, `"stale": true`, `dueAt` at 00:00 UTC |
+| That test disabled and enabled again through the API | Healthy, `"stale": false` |
+| The only enabled test fails | Unhealthy. `/health/live` 200, `/health/ready` 200 with only "mariadb" |
+| MariaDB stopped | First version: 500 (D154). After the fix: 200, Unknown, in 2 seconds. `/health/ready` 503, `/health/live` 200. |
+| `NetworkHealth__Detail=Summary` | No name, destination or error message in the answer |
+| `NetworkHealth__Detail=Foo` | The API does not start: "Failed to convert configuration value 'Foo' at 'NetworkHealth:Detail'" |
+| `Scheduler__Enabled=false` | `scheduler.state` "SwitchedOff", and the banner on both pages, in screenshots |
+
+Checked on Linux by the AI on 2027-01-01 (the `mcr.microsoft.com/dotnet/sdk:10.0`
+image in Podman, .NET SDK 10.0.405, on a read-only copy of the repo, with the
+package folder of the Windows machine mounted read-only):
+
+- All 1021 tests pass, three times in a row, on the final code.
+
+
+Deliberate faults, checked on Windows by the AI on copies outside the repo
+folder:
+
+- The .NET tests were run against 45 deliberately broken versions of the new
+  code, one fault at a time. Among them: nothing to judge counted as Healthy,
+  all failed counted as only Degraded, a stale test, a test that cannot be
+  scheduled or a stopped scheduler not counted as a flag, "switched off"
+  counted as stopped, stale one second early or with no allowed time, the
+  enabling of a test ignored, the latest result ignored, a summary that shows
+  the name, the destination, the error message or the schedule problem, the
+  setting ignored, a database error thrown on or its text put in the answer,
+  the database opened before the error handling, disabled or deleted tests
+  listed, the oldest result used, a paused Quartz counted as running, the time
+  of the sync never recorded, "Starting" for ever, the HTTP status following
+  the health, and the answer left cacheable. All 45 made at least one test
+  fail.
+- One of the 45 was first reported wrongly by the AI's own script, as a build
+  error. Run again by itself, it made three tests fail.
+- The web tests were run against 7 broken versions of the banner rule: a
+  stopped scheduler shown as a warning, no banner when switched off or when
+  stopped, a banner while running or while loading, and the sentence of the API
+  dropped or shown when empty. All 7 made at least one test fail.
+
+
+**Not covered by a test**:
+
+- The two components on the pages: the banner, and the message when the tests
+  cannot be read. Their rules are small functions with tests. The components
+  were seen in a real browser (see below), and the red banner also by Bilal
+  Suboor.
+- That `/health/live` and `/health/ready` hold no network check. A test checks
+  that the report is not a health check of ASP.NET Core, and the real run
+  showed both endpoints unchanged while every test failed.
+
+### After Bilal Suboor's check: three fixes in this piece
+
+Bilal Suboor checked the piece on his own database on 2027-01-02, before the
+commit. Degraded, Healthy, and Unknown with the scheduler Stopped all worked.
+The report recovered by itself when the database came back, and he saw the red
+banner. With the database stopped, he found three things. All three are fixed
+in this piece.
+
+| What he found | Fix | Where |
+|---------------|-----|-------|
+| The dashboard showed 0 in all four boxes, "No network tests configured" and a link to add a first test, although there were 3 tests | The page says that the tests could not be read, and shows no numbers and no "no tests" message | D157 |
+| `/health/network` gave counts of 0 when the tests could not be read | `counts` is `null` then | D154 |
+| The red banner did not say what was wrong, and its time was in UTC | It says first that scheduled tests may not be running, and shows the time in BC time | D152, D155 |
+
+#### D157. A page says when the tests could not be read, and never shows that as "no tests"
+
+Bilal Suboor asked for this on 2027-01-02.
+
+- Both pages had the fault. The dashboard showed zeros and the "no tests"
+  message. The tests page showed its error line, and under it "No tests
+  configured yet", with the invitation to add a first test.
+- The list of tests now has five states, in one small function
+  (`testsLoad.js`) that both pages use:
+
+| State | When | What the page shows |
+|-------|------|---------------------|
+| Loading | The first read is not done | "Loading" |
+| Ready | The tests were read, and there are some | The tests |
+| Empty | The tests were read, and there are none | "No tests configured" |
+| Failed | The tests could not be read, and were never read before | A red message. No numbers, no tiles, no table, no "no tests" message. |
+| Outdated | A later read failed, and an earlier read is still there | A yellow message with the time of that earlier read, in BC time, and the earlier tests under it |
+
+- The red message: "The tests could not be read, so nothing can be shown about
+  them. The API or its database may be down. This page tries again by itself."
+- The yellow message: "The tests could not be read again. What is shown here
+  was read at 2027-01-02 00:17:34 BC time and may be out of date. This page
+  tries again by itself."
+- "Empty" is only said when the tests were really read and the list is empty.
+- Pros: zero tests and unknown tests can no longer be mixed up. A page that was
+  open before an outage keeps what it knew, and says how old it is.
+- Cons: a page that was open before an outage still shows tests that may have
+  been changed since. The yellow message says so.
+- Rejected, clear the page at the first failed read: one slow answer would
+  empty a page that was right a moment before.
+- The message of the API for a failed read is not shown on the page. With the
+  database down it holds the text of the database error (see G9).
+
+#### Checked in a real browser, with the database stopped
+
+Checked by the AI on 2027-01-02 on the developer machine. Edge was started
+without a window and driven by a script, so that the same two tabs stayed open
+while the database was stopped and started again. The pages came from the
+developer's running web client, and the API ran on port 5299 against a
+throwaway `mariadb:10.11` container on port 3307 with a made-up password. The
+container was removed afterwards. The developer's own database was not used.
+There were three enabled tests: one passing, one failing, and one without a
+result. Times are UTC, with BC time where the page showed one.
+
+| Time (UTC) | Step | What the pages showed |
+|------------|------|-----------------------|
+| 07:17:37 | The database runs | The tests, with result times in BC time. No message. |
+| 07:17:38 | The database is stopped | |
+| 07:17:45 | `/health/network` | 200, "Unknown", and `"counts": null` |
+| 07:19:26 | The two tabs that were open before | Yellow message: "... was read at 2027-01-02 00:17:34 BC time and may be out of date." The earlier tests under it. |
+| 07:20:11 | Two new tabs, opened while it was stopped | Red message: "The tests could not be read, so nothing can be shown about them. ..." No numbers, no "no tests" message, on the dashboard and on the tests page. |
+| 07:21:26 | `/health/network` | `scheduler.state` "Stopped", `problem` "CannotReadTests", `lastSyncAt` 07:17:20 |
+| 07:22:02 | The same two new tabs | Red banner: "Scheduled tests may not be running. The scheduler has not been able to read the list of tests since 2027-01-02 00:17:20 BC time. The database may be down. Results on this page may be out of date." |
+| 07:22:03 | The database is started again | |
+| 07:23:44 | All tabs, without a reload | The tests again. No banner and no message. |
+| 07:23:46 | `/health/network` | "Degraded", counts as before, scheduler "Running" |
+
+07:17:20 UTC is 00:17:20 BC time, which is what the banner showed.
+
+#### The checks again, after the three fixes
+
+Checked on the developer machine (Windows, .NET SDK 10.0.405) by the AI on
+2027-01-02:
+
+- All 1022 .NET tests pass, three times in a row. All 200 web tests pass, and
+  `npm run build` succeeds.
+- 9 more deliberate faults in the C# code, on a copy outside the repo folder:
+  zeros for the counts, no reason or the wrong reason for a stopped scheduler,
+  the reason missing from the JSON or "None" written into it, the time in the
+  sentence not marked as UTC, and a sentence that does not say what it means.
+  All 9 made at least one test fail.
+- 18 more deliberate faults in the JavaScript: a failed read that looks like
+  "no tests", a failed re-read that is not noticed or that drops the earlier
+  tests, numbers shown after a failed read, a missing message, the time taken
+  from the computer and not worked out as BC time, the banner using the
+  sentence of the API, its time in UTC, and a banner that does not start with
+  what it means. All 18 made at least one test fail.
+
+Checked on Linux by the AI on 2027-01-02 (the `mcr.microsoft.com/dotnet/sdk:10.0`
+image in Podman, .NET SDK 10.0.405, on a read-only copy of the repo, with the
+package folder of the Windows machine mounted read-only):
+
+- All 1022 tests pass, three times in a row, on the final code.
+
+Checked by Bilal Suboor on the developer machine (Windows) on 2027-01-02: all
+1022 .NET tests and all 200 web tests pass. On his own database, with the
+database stopped, a new tab says that the tests could not be read, and the
+tests came back by themselves when the database was started again.

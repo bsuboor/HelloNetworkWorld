@@ -28,6 +28,11 @@ public class SchedulerOptions
     // never starts after the next one is due.
     public static readonly TimeSpan LatestStart = TimeSpan.FromMinutes(4);
 
+    // How long the schedule may go without being compared with the table of
+    // tests before the scheduler counts as stopped: three re-reads. The same
+    // time is given to the API after its start, before anything is judged.
+    public static readonly TimeSpan SyncIsLateAfter = RereadInterval * 3;
+
     // ── SETTINGS ─────────────────────────────────────────────────────────────
 
     // false: no test runs on a schedule in this process. The scheduler is not

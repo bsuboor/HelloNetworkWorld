@@ -118,6 +118,14 @@ builder.Services.AddScoped<INetworkTestRunNowService, NetworkTestRunNowService>(
 // test changes, and the sync at startup and every minute
 builder.Services.AddNetworkTestScheduling(builder.Configuration);
 
+// ── Network health report (feature 004) ──────────────────────────────────────
+// A value that is not Full or Summary stops the API at startup with a clear error
+builder.Services.AddOptions<NetworkHealthOptions>()
+    .Bind(builder.Configuration.GetSection(NetworkHealthOptions.SectionName))
+    .Validate(o => o.IsValid(), "NetworkHealth:Detail must be Full or Summary.")
+    .ValidateOnStart();
+builder.Services.AddScoped<INetworkHealthService, NetworkHealthService>();
+
 // ── HTTP Pipeline ─────────────────────────────────────────────────────────────
 var app = builder.Build();
 
@@ -173,12 +181,9 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
     ResponseWriter = WriteHealthCheckResponse
 });
 
-// /health/network — stub (extended by feature 004)
-app.MapGet("/health/network", () => Results.Ok(new
-{
-    overallStatus = "Healthy",
-    tests = Array.Empty<object>()
-}));
+// /health/network — the latest result of every test (feature 004). Always 200:
+// it is not one of the health checks above, and OpenShift must not use it.
+app.MapNetworkHealth();
 
 // /api — project info
 app.MapGet("/api", () => Results.Ok(new

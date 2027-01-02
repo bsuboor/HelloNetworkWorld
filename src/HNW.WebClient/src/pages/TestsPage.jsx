@@ -23,6 +23,8 @@
  * table shows the error message or the note of the latest result, and result
  * times are in fixed BC time.
  * A test that the scheduler cannot use is marked "Not scheduled", with the reason.
+ * A banner says when scheduled runs are switched off or the scheduler has stopped.
+ * When the tests cannot be read, the page says so, and does not say "no tests configured yet".
  */
 
 import { useState } from "react";
@@ -39,6 +41,8 @@ import {
 } from "../api/networkTestsApi";
 import CronBuilder from "../components/CronBuilder.jsx";
 import ExpandableText from "../components/ExpandableText.jsx";
+import SchedulerBanner from "../components/SchedulerBanner.jsx";
+import { LOAD_EMPTY, LOAD_LOADING, testsLoadMessage, testsLoadState } from "../utils/testsLoad.js";
 import { formatBcTime } from "../utils/bcTime.js";
 import {
   RUN_ERROR,
@@ -336,11 +340,16 @@ export default function TestsPage() {
   const [editTest, setEditTest]       = useState(null);
   const [historyTest, setHistoryTest] = useState(null);
 
-  const { data: tests = [], isLoading, isError } = useQuery({
+  const testsQuery = useQuery({
     queryKey: ["network-tests"],
     queryFn: getNetworkTests,
     refetchInterval: 30_000,
   });
+
+  // "Could not be read" is its own state. It must never look like "no tests yet".
+  const loadState = testsLoadState(testsQuery);
+  const loadMessage = testsLoadMessage(loadState, testsQuery.dataUpdatedAt);
+  const tests = testsQuery.data ?? [];
 
   const toggleMutation = useMutation({
     mutationFn: ({ id, enabled }) => toggleNetworkTest(id, enabled),
@@ -408,14 +417,18 @@ export default function TestsPage() {
         </button>
       </div>
 
-      {isLoading && <p className="hnw-loading">Loading tests…</p>}
-      {isError && (
-        <div className="hnw-alert hnw-alert--error">
-          Failed to load tests. Is the API running?
-        </div>
+      {/* shown only when scheduled runs are switched off or the scheduler has stopped */}
+      <SchedulerBanner />
+
+      {loadState === LOAD_LOADING && <p className="hnw-loading">Loading tests…</p>}
+
+      {/* the tests could not be read, or could not be read again */}
+      {loadMessage && (
+        <div className={`hnw-alert hnw-alert--${loadMessage.kind}`} role="alert">{loadMessage.text}</div>
       )}
 
-      {!isLoading && tests.length === 0 && (
+      {/* only when the tests were read and there are none; not when they could not be read */}
+      {loadState === LOAD_EMPTY && (
         <div className="hnw-alert hnw-alert--info">
           No tests configured yet. Click <strong>+ Add Test</strong> to create your first network reachability test.
         </div>
