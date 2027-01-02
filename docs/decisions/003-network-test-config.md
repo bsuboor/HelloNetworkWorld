@@ -779,6 +779,9 @@ times. A unit test now pins that behaviour.
   written. The conversion to Quartz format should be built from the expanded
   value sets, not from the raw text, and a test should cover `*/60`. This has
   not been verified against Quartz yet.
+- Verified in feature 004, piece 7 (D128 of that log): Quartz 3.22.17 refuses
+  `0 */60 * * * ?` with "Increment > 59 : 60". The conversion is built from
+  the expanded values, and a test covers `*/60`.
 
 #### D39. The seeder writes to the database directly, not through `NetworkTestService`
 

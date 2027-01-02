@@ -12,14 +12,15 @@ from feature 003, which ended at D74.
 
 ## Start here in a new session
 
-Last updated 2026-12-31, with piece 6. This section and the ones up to "Agreed
+Last updated 2026-12-31, with piece 7. This section and the ones up to "Agreed
 before building" hold everything that was agreed outside the code.
 
 ### Where the work is
 
-Pieces 1 to 6 are done. A test can now be run from the page with the Run
-button, and its result is saved and shown. Nothing runs on a schedule yet.
-**Piece 7, the conversion of cron to the Quartz format, is next.**
+Pieces 1 to 7 are done. A test can be run from the page with the Run button,
+and its result is saved and shown. A stored schedule can be turned into a
+Quartz schedule, but nothing runs on a schedule yet. **Piece 8, the scheduler,
+is next.**
 
 "What passes and what fails" below is the one rule that all probes follow. Read
 it before changing what any probe accepts.
@@ -40,24 +41,25 @@ AI's plan, not yet reviewed, and can change when the piece is built.
 | 3 | DNS probe | Done, `d8dd9dd` | A real lookup passes or fails |
 | 4 | NTP and SMTP probes | Done, `8ee8d8d` | Fake local servers in the tests |
 | 5 | Execution service: run the probe, save the result and the note, record a state change | Done, `3d883dd` | A pass followed by a fail writes one state change |
-| 6 | `POST /api/network-tests/{id}/run-now` and the Run button | Done. Find the hash with `git log --oneline` | First real result in the browser |
-| 7 | Convert cron to Quartz format | Next | `*/60` and weekday numbers are correct |
-| 8 | Quartz job and scheduler, load all tests at startup, delete the no-op | Not started | The log shows 3 scheduled jobs |
+| 6 | `POST /api/network-tests/{id}/run-now` and the Run button | Done, `329af72` | First real result in the browser |
+| 7 | Convert cron to Quartz format | Done. Find the hash with `git log --oneline` | `*/60` and weekday numbers are correct |
+| 8 | Quartz job and scheduler, load all tests at startup, delete the no-op | Next | The log shows 3 scheduled jobs |
 | 9 | `GET /health/network` with real data | Not started | The JSON matches FR-004-08 |
 | 10 | Summary of this log, and the `AI/` tracking files | Not started | Documents only |
 
 Run-now (piece 6) comes before the scheduler (piece 8) on purpose. Results are
 then known to work, so a failure in piece 8 is a scheduling problem.
 
-**Piece 7, cron conversion.**
-
-- Agreed: build it from the expanded values, with a test for `*/60` (D38).
-- To handle: standard cron counts weekdays from 0 (Sunday) and also accepts 7
-  for Sunday. Quartz counts from 1 (Sunday). Without a conversion, a weekly test
-  runs on the wrong day. Quartz also needs `?` in one of the two day fields.
-
 **Piece 8, scheduler.**
 
+- To handle: make the schedule of a test with `QuartzCron.TryCreateSchedule`
+  (piece 7). It sets UTC (D133). When it returns false, log the reason with
+  the id of the test and carry on with the other tests (D131, D132, G6).
+- To check: that the Quartz trigger keeps the time zone of the
+  `CronExpression` it is built from (D133).
+- Open: a row written to the database directly can hold a schedule below the
+  minimum interval of 5 minutes, such as `* * * * *`. The conversion accepts
+  it (D132). Decide whether the scheduler should refuse it.
 - Agreed: the "Rules that later features must follow" table in
   [003-network-test-config.md](003-network-test-config.md) binds this piece.
   In short: UTC is set explicitly, a job stores only the test id, a job checks
@@ -98,7 +100,7 @@ These are Bilal Suboor's rules for this feature:
 - Install the .NET 10 SDK with the script at `https://dot.net/v1/dotnet-install.sh`.
   The network must allow `api.nuget.org`, `builds.dotnet.microsoft.com` and
   `dot.net`.
-- Run `dotnet test HNW.sln` on a copy of the repo. Expect 477 passing at piece 6.
+- Run `dotnet test HNW.sln` on a copy of the repo. Expect 894 passing at piece 7.
 - When the AI runs on the Windows machine instead, Linux is covered with the
   `mcr.microsoft.com/dotnet/sdk:10.0` image in Podman. The repo is copied first
   and the copy is mounted read-only, so the Linux build never writes to the
@@ -571,6 +573,23 @@ Piece 6 tests the functions behind the button and the first view of
 `ExpandableText`, and the button itself is checked by hand (see "Checking the
 button by hand" in piece 6). Closing this gap needs a browser-like test
 environment and a React testing library, which are new packages.
+
+### G6. A schedule that can never run can be stored
+
+The validator of feature 003 (`CronSchedule.Validate`) accepts `0 0 31 2 *`,
+31 February, and any other date that does not exist in the months it names.
+Such a test can be created through the API. The menus of the page cannot
+build one, but the API accepts it.
+
+- Effect: the test is stored and shown, and never runs on a schedule. The
+  conversion to Quartz refuses it with a clear reason (D131), so it cannot
+  stop the scheduler. The Run button still runs it.
+- Piece 8 must log the reason for such a test and carry on with the others.
+- Bilal Suboor decided on 2026-12-31 not to change the validator of feature
+  003 in this piece, and to record the gap.
+- The fix, when it is wanted: the validator uses the same rule as D131 and
+  answers 400. A test in `QuartzCronTests` pins today's behaviour and says
+  what to do when it starts to fail.
 
 ---
 
@@ -2012,3 +2031,254 @@ hand in the browser: the three default tests pass from the Run button and
 their BC times are right. A pass, a failure, a note with "Show all", "already
 running" from a second tab, and a stopped API all behave as described, and the
 button always comes back. The layout of D127 looks right.
+
+---
+
+## Piece 7: cron to Quartz
+
+**Commit**: `feat(004): add the cron to Quartz conversion`
+
+### What was built
+
+| File | Change |
+|------|--------|
+| `Services/QuartzCron.cs` | New. Turns a stored 5-part cron expression into Quartz text, and into a Quartz schedule in UTC. |
+| `tests/HNW.Api.Tests/CronRunTimes.cs` | New. Works out run times from the stored expression, with no code shared with the conversion. |
+| `tests/HNW.Api.Tests/QuartzCronTests.cs` | New. |
+
+No change to the code of feature 003, no new package and no migration. Nothing
+calls the conversion yet. Piece 8 (the scheduler) is its first caller.
+
+### Why it was built this way
+
+The stored expression and Quartz disagree in four places, and each one gives a
+wrong schedule without any error if the text is passed on as it is:
+
+| | Stored expression (5 parts) | Quartz (6 parts) |
+|---|---|---|
+| Seconds | None | A first field for seconds |
+| Weekday numbers | 0 or 7 is Sunday, 1 is Monday | 1 is Sunday, 2 is Monday |
+| The two day fields | Both can be `*` | Exactly one of them must be `?` |
+| A step above the field | `*/60` means minute 0 | Refused |
+
+So the text is not passed on. Every field is expanded to the set of values it
+matches, with `CronSchedule.TryExpandField` of feature 003, and the Quartz text
+is written from those sets.
+
+### What the conversion writes
+
+| Stored | Quartz | Note |
+|--------|--------|------|
+| `*/15 * * * *` | `0 0,15,30,45 * * * ?` | A step becomes its list of values |
+| `*/60 * * * *` and `0 * * * *` | `0 0 * * * ?` | The same text for both |
+| `30 14 * * 1-5` | `0 30 14 ? * MON,TUE,WED,THU,FRI` | A range becomes day names |
+| `0 0 * * 5-7` | `0 0 0 ? * SUN,FRI,SAT` | The 7 is Sunday |
+| `0 0 * * 0-7` | `0 0 0 * * ?` | Every day, so the weekday is not used |
+| `0 12 1 */3 *` | `0 0 12 1 1,4,7,10 ?` | |
+
+### Decisions
+
+#### D128. The Quartz text is written from the expanded values
+
+This was agreed in D38 of feature 003.
+
+- Seconds are always `0`. A field that holds every value of its range is
+  written as `*`. Any other field is written as the list of its values.
+- The Quartz text never holds a step or a range, so no rule of Quartz about
+  steps and ranges can apply. A test checks that the text has no `/` and no
+  `-`.
+- What Quartz 3.22.17 does with the stored text was checked, and each fact is
+  pinned by a test:
+  - `0 */60 * * * ?` is refused: "Increment > 59 : 60". D38 expected this and
+    had not checked it.
+  - Day number 1 is Sunday, and day number 0 is refused.
+  - `*` in both day fields is refused, and so is `?` in both.
+  - `0 0 0 31 2 ?` is accepted, and has no run time (D131).
+- Pros: one expansion for validation (feature 003) and for scheduling, so the
+  two cannot disagree about what a field means.
+- Cons: the text can be long. `*/5` is a list of 12 minutes. It is only ever
+  read in a log line.
+- Rejected, put `0` in front and replace `*` with `?`: `*/60` would stop the
+  scheduler, and every weekly test would run one day early.
+- Rejected, a cron library that reads the 5-part form and schedules by itself:
+  Quartz is the scheduler of this project (spec, FR-004-01).
+
+#### D129. Weekdays are written as names, not numbers
+
+Bilal Suboor decided this on 2026-12-31.
+
+- `MON` means the same to cron, to Quartz and to the person who reads the log.
+  `1` is Monday in the stored expression and Sunday in Quartz.
+- Pros: a wrong day cannot hide behind a number that looks right.
+- Cons: none found. Quartz accepts names in a list.
+- Rejected, Quartz numbers 1 to 7: correct for Quartz, but a log line would
+  show `2` beside a stored `1` for the same Monday.
+
+#### D130. Which day field gets the `?`
+
+- If the weekday field does not hold all seven days, day-of-month gets `?` and
+  the weekdays are written. Otherwise the weekday field gets `?`.
+- 7 is folded into 0 first, so `0`, `7` and `0,7` are all one Sunday.
+- "Holds all seven days" is judged by the values, not by the text. `0-7`,
+  `0-6`, `1-7` and `*/1` all mean every day.
+- Both day fields restricted cannot be converted, and the conversion says so.
+  Feature 003 already refuses to store such an expression (D11). Its check
+  looks at the text (`*` or not), which is stricter, so every expression that
+  feature 003 stores passes this rule.
+
+#### D131. A schedule that can never run is refused
+
+Bilal Suboor asked for this on 2026-12-31.
+
+- Example: `0 0 31 2 *`, 31 February.
+- What Quartz does with it: the expression is accepted as valid, and the
+  question "when is the next run" has no answer. A scheduler cannot take a
+  trigger that never runs.
+- The rule: at least one of the named months must be long enough for the
+  smallest named day. February counts as 29 days, so a schedule for 29
+  February is accepted: it runs in leap years.
+- Refused, for example: `0 0 31 2 *`, `0 0 30 2 *`, `0 0 31 4,6,9,11 *`.
+  Accepted: `0 0 29 2 *`, `0 0 30 2,4 *` (it runs on 30 April), `0 0 31 * *`.
+- The validator of feature 003 accepts these expressions, so one can be
+  stored. That is known gap G6.
+- Pros: the reason is a clear text, and piece 8 can log it and carry on.
+- Rejected, let Quartz refuse it when the job is scheduled: the error would
+  come from inside the scheduler, at startup, and could stop the other tests
+  from being loaded.
+
+#### D132. The conversion returns a reason and never throws
+
+- `TryConvert` and `TryCreateSchedule` return false with a text for: an empty
+  expression, not 5 fields, a field that cannot be read, both day fields
+  restricted, and a schedule that can never run.
+- `TryCreateSchedule` also catches a refusal by Quartz itself. That is not
+  expected: 2,000 generated expressions and every named case are accepted.
+- Why: piece 8 loads every enabled test at startup. One stored expression that
+  cannot be run must cost one log line, not the whole schedule.
+- The conversion does not apply the storage rules of feature 003, such as the
+  minimum interval of 5 minutes. Those decide what may be stored. A row that
+  was written to the database directly with `* * * * *` converts. Whether
+  piece 8 should refuse to schedule such a row is open, and is noted under
+  piece 8.
+
+#### D133. UTC is set where the schedule is made
+
+Bilal Suboor decided on 2026-12-31 to have this in piece 7.
+
+- Quartz uses the time zone of the machine unless it is told otherwise. On the
+  developer machine that is "British Columbia Standard Time", and in a
+  container it is usually UTC. The same schedule would run 7 hours apart on
+  the two.
+- `TryCreateSchedule` returns a Quartz `CronExpression` with UTC set, so piece
+  8 does not have to remember it. D17 of feature 003 says that stored
+  expressions are in UTC.
+- A test shows the difference: the Quartz text for `0 10 * * *` runs at 10:00
+  UTC every day in UTC. In `America/Los_Angeles` it runs at 18:00 UTC on 13
+  March 2027 and at 17:00 UTC on 14 March 2027, the day the clocks change
+  there. British Columbia no longer changes its clocks, so that zone is used
+  for the test.
+- To check in piece 8: that the trigger keeps the time zone of the
+  `CronExpression` it is built from.
+
+#### D134. The proof compares run times, not text
+
+Bilal Suboor asked for this on 2026-12-31.
+
+- `CronRunTimes`, in the test project, works out run times from the stored
+  expression. It shares no code with the conversion, with `CronSchedule` or
+  with Quartz. It does not expand a field: for one value at a time, it asks
+  whether an item of the field matches. It walks the calendar day by day and
+  takes the weekday from .NET.
+- It has an end date and a largest number of runs, so it always ends, also for
+  an expression that never runs.
+- For each expression, the run times Quartz gives for the converted text must
+  equal the run times of `CronRunTimes`:
+
+| Set | Expressions | What is compared |
+|-----|-------------|------------------|
+| Named cases, one or more for every rule | 53 | The next 50 runs, from 6 start times |
+| Rare schedules, once a year or less | 8 | Every run from 2027 to the end of 2060. The number of runs was also counted by hand. |
+| Every schedule the menus of the page can build | 212 | The next 40 runs |
+| Generated from a fixed seed, all accepted by the validator of feature 003 | 2,000 | The next 25 runs, within 9 years |
+
+- The 6 start times are: 1 January 2027, just before the end of a month, just
+  before 29 February 2028, just before the end of a year, just before the
+  clock change in `America/Los_Angeles`, and a time that is not on a full
+  minute.
+- Of the 2,000 generated expressions, 1,999 convert: 790 restrict the weekday
+  and 580 the day of the month. 49,795 run times are compared. One is refused
+  because it can never run, and `CronRunTimes` finds no run for it either.
+- Some run times are also written in the tests as dates that were checked
+  against a calendar, in case Quartz and `CronRunTimes` are wrong in the same
+  way. 1 January 2027 is a Friday. `0 9 * * 1` must first run on Monday 4
+  January 2027, and each weekday number 0 to 7 has its own date. 29 February
+  runs in 2028, 2032, 2036, 2040 and 2044. Day 31 runs in the seven long
+  months.
+- Cons: `CronRunTimes` is written by the same AI as the conversion. The dates
+  from the calendar are the part that does not depend on it.
+- Rejected, a third-party cron library as the second opinion: a new package in
+  the test project, and Bilal Suboor chose the hand-written calculation.
+- Rejected, compare the Quartz text only: the text can look right and run on
+  the wrong day, which is the fault this piece exists to prevent.
+
+### How to check it
+
+```powershell
+dotnet build HNW.sln
+dotnet test HNW.sln
+```
+
+Expect 894 passing tests: 477 from before and 417 new ones. Most of the new
+ones are one case each of a list: 212 schedules of the page, 53 named cases
+(used twice), and so on.
+
+For this piece the AI ran on the developer machine, not in a cloud workspace.
+
+Checked on the developer machine (Windows, .NET SDK 10.0.405, time zone
+"British Columbia Standard Time") by the AI on 2026-12-31:
+
+- All 894 tests pass, three times in a row.
+- Quartz was first tried in a throwaway program outside the repo, to see what
+  it does with `*/60`, day numbers, the two day fields and 31 February. The
+  tests named under D128 pin what was seen.
+
+Checked on Linux by the AI on 2026-12-31 (the `mcr.microsoft.com/dotnet/sdk:10.0`
+image in Podman, .NET SDK 10.0.405, time zone UTC, on a read-only copy of the
+repo):
+
+- All 890 tests pass, three times in a row, before the last four test cases
+  were added. All 894 pass, three times in a row, with them.
+- The download of the NuGet packages inside the container was very slow on
+  this day: 24 minutes for the first run, and no package at all in 15 minutes
+  for the second. The second run was stopped and started again with the
+  package folder of the Windows machine mounted read-only
+  (`-v C:\Users\...\.nuget\packages:/winpkgs:ro` and
+  `NUGET_FALLBACK_PACKAGES=/winpkgs`). The build then took 32 seconds and
+  downloaded nothing. Bilal Suboor approved this. It is the faster way for the
+  later pieces too.
+
+Deliberate faults, checked on Windows by the AI on a copy of the repo outside
+the repo folder, because of the slow download:
+
+- The tests were run against 30 deliberately broken versions of the
+  conversion, one fault at a time. Among them: 7 not folded into Sunday, every
+  weekday one day late, the cron day numbers passed to Quartz, the `?` in the
+  other field, "restricted" judged by the text, the never-run check removed,
+  February with 28 or with 30 days, UTC not set, the seconds field as `*`,
+  minutes and hours swapped, a list of months or days dropped, a step not
+  expanded, and a field text copied as it is.
+- 29 of the 30 made at least one test fail on the first run. "UTC not set"
+  made 279 tests fail on this machine, whose time zone is 7 hours from UTC.
+- One did not: counting 30 of the 31 days of the month as "every day". The
+  run times stay right with that fault, so the comparison of run times cannot
+  see it. What goes wrong is narrower: `0 0 1-30 * 1` would be accepted, and
+  its day-of-month part dropped without a word. Four test cases were added:
+  30 of 31 days, and 6 of 7 weekdays, are still a restriction. That fault now
+  fails two of them.
+- The same fault run was also started in the Linux container with its time
+  zone set to `America/Los_Angeles`. It was stopped while it was still
+  downloading packages, and gave no result.
+
+
+Checked by Bilal Suboor on the developer machine (Windows) on 2027-01-01: all 894
+tests pass.
