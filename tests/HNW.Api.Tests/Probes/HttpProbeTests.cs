@@ -10,7 +10,9 @@
  */
 
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using HNW.Api.Services.Probes;
 using HNW.Data.Models;
@@ -157,6 +159,74 @@ public class HttpProbeTests
         Assert.False(result.IsSuccess);
         Assert.Equal("No answer within 2 second(s).", result.ErrorMessage);
         Assert.Single(server.RequestLines);
+    }
+
+    // ── THE ONLINE REVOCATION CHECK (D147) ───────────────────────────────────
+
+    // the production settings do not ask a certificate issuer, over the network, about revocation
+    [Fact]
+    public void Production_settings_do_not_check_revocation_online()
+    {
+        using var handler = HttpProbeClient.CreateHandler();
+
+        Assert.Equal(X509RevocationMode.NoCheck, handler.SslOptions.CertificateRevocationCheckMode);
+    }
+
+    // The setting is made by this project and does not lean on the default of .NET.
+    // A later .NET can have the online check as its default (.NET 10 Preview 6
+    // had it). Starting from such options, the result is still "no check".
+    [Theory]
+    [InlineData(X509RevocationMode.Online)]
+    [InlineData(X509RevocationMode.Offline)]
+    [InlineData(X509RevocationMode.NoCheck)]
+    public void Production_settings_turn_the_online_check_off_whatever_the_default_is(X509RevocationMode netDefault)
+    {
+        var tlsOptions = new SslClientAuthenticationOptions { CertificateRevocationCheckMode = netDefault };
+
+        using var handler = HttpProbeClient.CreateHandler(tlsOptions);
+
+        Assert.Same(tlsOptions, handler.SslOptions);
+        Assert.Equal(X509RevocationMode.NoCheck, handler.SslOptions.CertificateRevocationCheckMode);
+    }
+
+    // only revocation is changed: no callback and no chain policy replace the other checks,
+    // and the other connection settings are as before
+    [Fact]
+    public void Production_settings_leave_every_other_certificate_check_to_dotnet()
+    {
+        using var handler = HttpProbeClient.CreateHandler(
+            new SslClientAuthenticationOptions { CertificateRevocationCheckMode = X509RevocationMode.Online });
+
+        Assert.Null(handler.SslOptions.RemoteCertificateValidationCallback);
+        Assert.Null(handler.SslOptions.CertificateChainPolicy);
+        Assert.False(handler.AllowAutoRedirect);
+        Assert.False(handler.UseCookies);
+        Assert.Equal(TimeSpan.Zero, handler.PooledConnectionLifetime);
+        Assert.Equal(0, handler.MaxResponseDrainSize);
+    }
+
+    // The setting reaches the TLS layer: in a real handshake, the chain of the
+    // server certificate is built without a revocation check, also when the
+    // options started with the online check. The callback is set by this test
+    // only, to look at the chain; production never sets one.
+    [Fact]
+    public async Task Real_handshake_builds_the_chain_without_a_revocation_check()
+    {
+        using var server = FakeHttpServer.Returning(200);
+        using var handler = HttpProbeClient.CreateHandler(
+            new SslClientAuthenticationOptions { CertificateRevocationCheckMode = X509RevocationMode.Online });
+        handler.UseProxy = false;
+        X509RevocationMode? used = null;
+        handler.SslOptions.RemoteCertificateValidationCallback = (_, _, chain, _) =>
+        {
+            used = chain!.ChainPolicy.RevocationMode;
+            return true;   // the fake server's certificate has no trusted issuer; this test is not about trust
+        };
+
+        using var client = new HttpClient(handler);
+        using var response = await client.GetAsync($"https://localhost:{server.Port}/").WaitAsync(TestLimit);
+
+        Assert.Equal(X509RevocationMode.NoCheck, used);
     }
 
     // the production settings reject a certificate from an unknown issuer

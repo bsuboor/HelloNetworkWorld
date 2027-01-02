@@ -12,7 +12,7 @@ from feature 003, which ended at D74.
 
 ## Start here in a new session
 
-Last updated 2027-01-01, with piece 8. This section and the ones up to "Agreed
+Last updated 2027-01-01, with the commit after piece 8. This section and the ones up to "Agreed
 before building" hold everything that was agreed outside the code.
 
 ### Where the work is
@@ -28,9 +28,9 @@ it before changing what any probe accepts.
 2026-12-31 for pieces 5, 6 and 8, with the places where that document and
 Ryan's specs disagree.
 
-"Open questions" holds two things that are not decided: why the SSO test is
-sometimes 1.2 seconds slower (OQ1), and whether the probes should say "no
-revocation check" in the code (OQ2).
+"Open questions" holds one thing that is not decided: why the SSO test is
+sometimes 1.2 seconds slower (OQ1). OQ2, the revocation check, was decided
+and built after piece 8 (D147).
 
 ### The 10 pieces
 
@@ -46,9 +46,12 @@ AI's plan, not yet reviewed, and can change when the piece is built.
 | 5 | Execution service: run the probe, save the result and the note, record a state change | Done, `3d883dd` | A pass followed by a fail writes one state change |
 | 6 | `POST /api/network-tests/{id}/run-now` and the Run button | Done, `329af72` | First real result in the browser |
 | 7 | Convert cron to Quartz format | Done, `e68b4f8` | `*/60` and weekday numbers are correct |
-| 8 | Quartz job and scheduler, load all tests at startup, delete the no-op | Done. Find the hash with `git log --oneline` | The log shows 3 scheduled jobs |
+| 8 | Quartz job and scheduler, load all tests at startup, delete the no-op | Done, `7b0c55a` | The log shows 3 scheduled jobs |
 | 9 | `GET /health/network` with real data | Next | The JSON matches FR-004-08 |
 | 10 | Summary of this log, and the `AI/` tracking files | Not started | Documents only |
+
+One small commit sits between pieces 8 and 9: the online revocation check of
+the HTTP and OIDC probes is set to off in the code (D147).
 
 Run-now (piece 6) comes before the scheduler (piece 8) on purpose. Results are
 then known to work, so a failure in piece 8 is a scheduling problem.
@@ -82,13 +85,16 @@ These are Bilal Suboor's rules for this feature:
   includes the connection string in `appsettings.json`. Added on 2027-01-01,
   after the AI ran a read-only query on the developer database without asking.
   Access was denied, and nothing was read.
+- BC time is UTC minus 7 hours, all year. Work out every BC time from a UTC
+  time. Never take it from the clock of the developer machine. Added on
+  2027-01-01, after a time in this log was an hour early.
 
 ### Setting up an AI workspace
 
 - Install the .NET 10 SDK with the script at `https://dot.net/v1/dotnet-install.sh`.
   The network must allow `api.nuget.org`, `builds.dotnet.microsoft.com` and
   `dot.net`.
-- Run `dotnet test HNW.sln` on a copy of the repo. Expect 941 passing at piece 8.
+- Run `dotnet test HNW.sln` on a copy of the repo. Expect 947 passing after piece 8 (D147).
 - When the AI runs on the Windows machine instead, Linux is covered with the
   `mcr.microsoft.com/dotnet/sdk:10.0` image in Podman. The repo is copied first
   and the copy is mounted read-only, so the Linux build never writes to the
@@ -615,7 +621,7 @@ build one, but the API accepts it.
 
 ## Open questions
 
-These are not decided, and no code was changed for them.
+OQ1 is not decided, and no code was changed for it. OQ2 is decided (D147).
 
 ### OQ1. The SSO test is sometimes about 1.2 seconds slower, and the cause is not known
 
@@ -669,7 +675,9 @@ only the latest result.
 
 ### OQ2. Should the probes say "no revocation check" in the code?
 
-Found while measuring OQ1. Not decided.
+Found while measuring OQ1. **Decided on 2027-01-01: option B. It is built, as
+D147.** The measurements and the options stay here, because D147 refers to
+them.
 
 - Today the probes do not check revocation because that is the default of
   .NET, not because this project chose it.
@@ -939,6 +947,9 @@ name or an expired certificate is a failure, and the message names the problem.
   problem.
 - The tests do not turn the checks off either. They add the fake server's
   certificate as a trusted issuer and leave every other check on.
+- Updated after piece 8 (D147): the online check for a revoked certificate is
+  set to off in the code. It was already off, as the default of .NET. Every
+  other check is as described here.
 
 #### D87. The response body has a size limit, or is not read
 
@@ -2727,8 +2738,97 @@ minute is the same.
    The SSO test has no result for that quarter of an hour, and nothing runs at
    startup.
 
-Bilal Suboor ran the API with this piece on the developer machine (Windows),
-against his own database, on 2027-01-01. The default tests ran there on their
-schedule: the AI saw results at 21:30:00 and 21:45:00 BC time through the API
-(05:30 and 05:45 UTC on 2027-01-02). He then asked for the commit. He gave no
-count of passing tests for this piece.
+Checked by Bilal Suboor on the developer machine (Windows) on 2027-01-01: all 941
+tests pass. He also ran the API with this piece against his own database and
+watched the default tests run on their schedule, at 22:15 and 22:30 BC time
+(05:15 and 05:30 UTC on 2027-01-02).
+
+Corrected after the commit of piece 8: the first version of this paragraph
+said that he gave no count of passing tests, and gave the times as 21:30 and
+21:45 BC time. That was an hour early. The AI had taken 8 hours from UTC, and
+BC time is UTC minus 7 all year.
+
+---
+
+## Between pieces 8 and 9: no online revocation check
+
+**Commit**: `feat(004): set the online revocation check of the probes to off`
+
+One small commit of its own. It changes no behaviour today.
+
+### What was built
+
+| File | Change |
+|------|--------|
+| `Probes/HttpProbeClient.cs` | `CreateHandler` sets the revocation mode to "no check". It can start from given TLS options, for the tests. |
+| `tests/HNW.Api.Tests/Probes/HttpProbeTests.cs` | Six new test cases. |
+
+### Decisions
+
+#### D147. The HTTP and OIDC probes do not check revocation online, and the code says so
+
+Bilal Suboor decided this on 2027-01-01. It was option B of OQ2, which holds
+the measurements and the four options.
+
+- `CreateHandler` sets `CertificateRevocationCheckMode` to `NoCheck`. Before,
+  the probes had that value only because it is the default of .NET 10.
+- Why: a later .NET can make the online check the default. .NET 10 Preview 6
+  did, and it was taken back before the release. With the check on, and the
+  servers of the certificate issuer out of reach, a connection waited 60
+  seconds and failed (measured, OQ2). Emerald has no egress to such servers
+  unless a rule allows it, so every HTTPS and OIDC probe would fail there.
+- **Every other certificate check stays on.** This updates D86 and does not
+  replace it. The issuer must be trusted, the host name must match, and the
+  dates must hold. No certificate callback and no chain policy is set. The
+  older tests for an untrusted issuer, another host name and an expired
+  certificate run against the same settings and still pass.
+- Pros: the same behaviour as before, now chosen and pinned by tests. An
+  upgrade of .NET cannot change it without a test failing.
+- Cons: a certificate that its issuer has revoked still passes, as it did
+  before. A test can therefore show "Pass" for a server whose certificate a
+  browser would refuse.
+- Rejected, leave the code as it was (option A): it works only while the
+  default of .NET stays as it is.
+- Rejected, turn the online check on (option C): every probe would depend on
+  the servers of a third party, and would fail on Emerald without more egress.
+- Rejected, the online check with "unknown" counted as a pass (option D): it
+  needs a certificate callback, which D86 forbids, and a probe could still wait
+  until its timeout.
+- `CreateHandler` is one method with one path through it. The tests can hand
+  it TLS options that already have the online check on, as a later .NET would,
+  and the result is still "no check".
+
+### How to check it
+
+```powershell
+dotnet build HNW.sln
+dotnet test HNW.sln
+```
+
+Expect 947 passing tests: 941 from before and 6 new ones.
+
+Checked on the developer machine (Windows, .NET SDK 10.0.405) by the AI on
+2027-01-01:
+
+- All 947 tests pass, three times in a row.
+- One of the new tests does a real TLS handshake with the local test server
+  and reads what the TLS layer used: the chain of the certificate was built
+  with "no check", although the options had started with the online check.
+- The tests were run against 6 deliberately broken versions, on a copy outside
+  the repo folder: the setting not made, the online check switched on, the
+  options not given to the handler, every certificate check switched off, a
+  chain policy that replaces the checks, and a short form of the method that
+  skips the setting. 5 made at least one test fail. The sixth did not, and
+  cannot while "no check" is also the default of .NET: a path that skips the
+  setting gives the same result today. The two forms of the method were
+  therefore made into one, so that no second path exists.
+
+Checked on Linux by the AI on 2027-01-01 (the `mcr.microsoft.com/dotnet/sdk:10.0`
+image in Podman, .NET SDK 10.0.405, on a read-only copy of the repo, with the
+package folder of the Windows machine mounted read-only):
+
+- All 947 tests pass, three times in a row, on the final code.
+
+
+Checked by Bilal Suboor on the developer machine (Windows) on 2027-01-01: all 947
+tests pass.
